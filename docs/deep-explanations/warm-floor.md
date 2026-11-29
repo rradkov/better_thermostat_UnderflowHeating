@@ -86,6 +86,10 @@ net warming/cooling rates, current temperature margin and shared trends.
 The chosen intensity sets a small comfort reserve (0.05–0.2°C). ON estimates
 the time to replenish that reserve and heat lost during the minimum pause,
 using BT's warming rate. OFF uses the available margin and cooling rate.
+Headroom tapers ON as `reserve / (reserve + headroom)`, rather than subtracting
+headroom from one pulse. Reaching the target therefore does not suddenly
+release a pulse pinned to its minimum. Crossing 0.2°C above target also retains
+the adapted intensity; the physical timing already accounts for that margin.
 Rising temperature reduces the next heating interval and extends the pause.
 A weaker emitter or a slower measured room response can require a pulse much
 longer than 12 minutes: there is no fixed ON maximum or 75% duty ceiling.
@@ -103,6 +107,9 @@ its handling of heat that continues to arrive after heating stops.
 Auto begins with Balanced. Fresh accepted sensor reports and the shared slow
 trend can strengthen maintenance near target. Eco, Balanced and Keep it Hot
 adapt too, while retaining their selected level. Auto can choose a level.
+When BT's short trend has a significant direction, it takes precedence over
+the lagging hourly trend for policy and early-start decisions. This selects
+between existing BT signals; it adds no filter, samples or thermal learner.
 Cooling faster than 0.03°C/hour near target increases maintenance strength;
 continued cooling can add 0.05 at most once per 15 minutes. A repeated report
 or a control tick is never new evidence for this adaptation.
@@ -139,10 +146,16 @@ normal Store coalescing and shutdown flushing still handle the write.
 Existing stores without this metadata need one initial warm-up after upgrading.
 There is no separate Warm Floor history, and maintenance policy is unchanged.
 
-All four adaptive presets may shorten an OFF deadline using BT's shared slow
+All four adaptive presets may shorten an OFF deadline using the selected BT
 trend, while a positive short trend prevents early starts. The prediction never
 extends the ordinary pause or resets its start. Four minutes OFF remain mandatory.
 Custom uses the physical duration calculation without predictive early starts.
+
+For timed actuators, a room more than 0.05°C above target and still warming
+skips the next pulse (`reason: surplus_warming`). An existing ON finishes its
+four-minute minimum before pausing. The original OFF start is retained, so
+confirmed cooling can release the pause without another artificial wait.
+This does not change normal heating below target or bypass safety gates.
 
 The planning lead remains 10 minutes when gain is unavailable. With valid gain,
 it is four minutes plus the estimated time to deliver 0.1°C, bounded to 4–30

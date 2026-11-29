@@ -235,6 +235,10 @@ async def test_auto_recovery_and_stable_taper_reach_both_heaters(hass):
 
 async def test_predictive_early_start_reaches_both_heaters_without_a_new_report(hass):
     _, host = await start_floor(hass)
+    # Make the ordinary pause longer than the actuator minimum, so this
+    # exercises prediction rather than a regular four-minute transition.
+    host.heat_loss_rate = 0.001
+    host.heating_power = 0.006
     clock = host.clock
     assert isinstance(clock, FakeClock)
     for trv in host.real_trvs.values():
@@ -273,6 +277,32 @@ async def test_predictive_early_start_reaches_both_heaters_without_a_new_report(
         assert trv.warm_floor_policy_state.last_report == counts[entity]
         assert hass.states.get(entity).attributes["temperature"] > 23.02
     assert host.heat_target_temperature == 23
+
+
+async def test_bt_recent_cooling_releases_surplus_pause_for_both_circuits(hass):
+    _, host = await start_floor(hass)
+    clock = host.clock
+    assert isinstance(clock, FakeClock)
+    host.room_temperature = 23.1
+    host.room_temperature_filtered = 23.1
+    host.temperature_slope_1h = 0.002
+    host.temperature_slope = 0.002
+    set_room_sensor(hass, 23.1)
+    for trv in host.real_trvs.values():
+        trv.warm_floor_state = WarmFloorState(
+            WarmFloorPhase.OFF, clock.monotonic() - 3600
+        )
+        trv.warm_floor_commanded_phase = "off"
+    await cycle(host)
+    for entity, trv in host.real_trvs.items():
+        assert trv.warm_floor_status["reason"] == "surplus_warming"
+        assert hass.states.get(entity).attributes["temperature"] < 23
+    clock.advance(30)
+    host.temperature_slope = -0.003
+    await cycle(host)
+    for entity, trv in host.real_trvs.items():
+        assert trv.warm_floor_status["phase"] == "on"
+        assert hass.states.get(entity).attributes["temperature"] > 23.1
 
 
 async def test_native_bt_learners_include_actual_maintenance_and_residual_heat(hass):

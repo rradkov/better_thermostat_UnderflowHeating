@@ -108,7 +108,6 @@ def test_sensor_silence_cannot_prove_stability():
 @pytest.mark.parametrize(
     "changes,reason",
     [
-        ({"room_temperature": 23.3}, "above_band"),
         ({"slope_kelvin_per_min": 0.001}, "warming"),
         ({"slow_slope_kelvin_per_min": 0.001}, "warming"),
     ],
@@ -259,6 +258,40 @@ def test_return_from_warming_reports_observing_until_new_cooling_evidence():
     )
     resumed = advance_warm_floor_policy(inputs(), warming.state, None)
     assert resumed.reason == "observing"
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("power", [0.001, 0.01, 0.08])
+def test_headroom_changes_pulses_smoothly_without_discarding_adaptation(level, power):
+    state = recovering(level).state
+    durations = []
+    for margin in (0.201, 0.2, 0.199, 0.1, 0.001, 0):
+        result = advance_warm_floor_policy(
+            inputs(23 + margin, level=level, heating_power=power), state, None
+        )
+        assert result.state.intensity == state.intensity
+        durations.append(result.profile.on_seconds)
+    assert durations == sorted(durations)
+    assert durations[1] <= durations[0] * 1.02
+    assert durations[-1] <= durations[-2] * 1.02
+    assert durations[-1] <= durations[-3] * 2
+
+
+@pytest.mark.parametrize("level", LEVELS)
+def test_short_bt_cooling_releases_a_lagging_positive_hour_trend(level):
+    result = advance_warm_floor_policy(
+        inputs(
+            23.1,
+            level=level,
+            slope_kelvin_per_min=-0.003,
+            slow_slope_kelvin_per_min=0.002,
+        ),
+        WarmFloorPolicyState(),
+        FloorReport(3600, 23.1),
+    )
+    assert result.reason == "recovering"
+    assert result.slow_slope == 0.002
+    assert result.profile.intensity >= 0.8
 
 
 @pytest.mark.parametrize("level", LEVELS)

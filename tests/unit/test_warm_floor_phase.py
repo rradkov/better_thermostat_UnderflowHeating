@@ -109,3 +109,22 @@ def test_circuits_do_not_share_phase_timing():
     assert first.maintenance_on
     assert not second.maintenance_on
     assert second.remaining_seconds == 500.0
+
+
+def test_surplus_warming_skips_pulses_and_releases_on_cooling_without_restart():
+    state = WarmFloorState(WarmFloorPhase.OFF, 0)
+    held = advance_warm_floor(observation(3600, surplus_warming=True), state)
+    assert not held.maintenance_on
+    assert held.reason == "surplus_warming"
+    assert held.state == state
+    cooled = advance_warm_floor(observation(3601), held.state)
+    assert cooled.maintenance_on
+
+
+def test_surplus_warming_finishes_an_existing_pulse_after_actuator_minimum():
+    state = WarmFloorState(WarmFloorPhase.ON, 0)
+    assert advance_warm_floor(
+        observation(239, surplus_warming=True), state
+    ).maintenance_on
+    stopped = advance_warm_floor(observation(240, surplus_warming=True), state)
+    assert not stopped.maintenance_on

@@ -22,6 +22,7 @@ from ..core.warm_floor import (
     WarmFloorThermalInput,
     advance_warm_floor,
     compute_warm_floor_profile,
+    maintenance_warming,
 )
 from ..core.warm_floor_policy import (
     MAX_OFF_SECONDS,
@@ -254,6 +255,7 @@ def apply_warm_floor(
             hold,
             normal,
             feedback,
+            surplus_warming=maintenance_warming(thermal),
         ),
         trv.warm_floor_state,
     )
@@ -261,7 +263,7 @@ def apply_warm_floor(
     trv.warm_floor_status = {
         "reason": decision.reason,
         "phase": decision.state.phase.value
-        if decision.reason in ("startup", "maintenance")
+        if decision.reason in ("startup", "maintenance", "surplus_warming")
         else None,
         "remaining_seconds": decision.remaining_seconds,
         "on_seconds": profile.on_seconds,

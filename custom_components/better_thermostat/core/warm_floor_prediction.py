@@ -9,6 +9,7 @@ from .warm_floor import (
     WarmFloorProfile,
     WarmFloorState,
     WarmFloorThermalInput,
+    maintenance_trend,
 )
 from .warm_floor_policy import TREND_THRESHOLD
 
@@ -39,11 +40,17 @@ def predict_warm_floor(
     unavailable = WarmFloorPrediction(profile)
     slope = inputs.slow_slope_kelvin_per_min
     if slope is None or not math.isfinite(slope) or abs(slope) > 0.05:
-        return unavailable
+        result = unavailable
+    else:
+        result = WarmFloorPrediction(
+            profile,
+            inputs.room_temperature + slope * 30.0,
+            inputs.room_temperature + slope * 60.0,
+        )
+    slope = maintenance_trend(inputs)
+    if slope is None or abs(slope) > 0.05:
+        return result
     predicted_room = inputs.room_temperature
-    result = WarmFloorPrediction(
-        profile, predicted_room + slope * 30.0, predicted_room + slope * 60.0
-    )
     if (
         slope >= -TREND_THRESHOLD
         or (inputs.slope_kelvin_per_min or 0.0) > TREND_THRESHOLD

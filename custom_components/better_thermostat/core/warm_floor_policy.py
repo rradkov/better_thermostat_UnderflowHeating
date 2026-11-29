@@ -6,16 +6,17 @@ from dataclasses import dataclass, replace
 import math
 
 from .warm_floor import (
+    TREND_THRESHOLD,
     WarmFloorProfile,
     WarmFloorThermalInput,
     compute_warm_floor_profile,
+    maintenance_trend,
     profile_for_intensity,
 )
 
 MAX_OFF_SECONDS = 3600.0
 STABILITY_SECONDS = 1800.0
 REDUCTION_SECONDS = 900.0
-TREND_THRESHOLD = 0.0005
 TEMPERATURE_NOISE = 0.05
 RECOVERY_INTENSITY = 0.8
 INTENSITY_STEP = 0.05
@@ -88,16 +89,11 @@ def advance_warm_floor_policy(
     if slope is not None and not math.isfinite(slope):
         slope = None
     automatic = inputs.level == "auto"
+    trend = maintenance_trend(inputs)
     policy = "level_2" if automatic else inputs.level
     if not eligible:
         reason = "normal_heating"
-    elif inputs.room_temperature > inputs.target_temperature + 0.2 + 1e-9:
-        policy = "level_1" if automatic else policy
-        state = replace(state, intensity=None, stable_since=None, reason="above_band")
-        reason = state.reason
-    elif (inputs.slope_kelvin_per_min or 0.0) > TREND_THRESHOLD or (
-        slope is not None and slope > TREND_THRESHOLD
-    ):
+    elif trend is not None and trend > TREND_THRESHOLD:
         policy = "level_1" if automatic else policy
         state = replace(state, intensity=None, stable_since=None, reason="warming")
         reason = state.reason
@@ -107,8 +103,8 @@ def advance_warm_floor_policy(
         if (
             fresh
             and report is not None
-            and slope is not None
-            and slope < -TREND_THRESHOLD
+            and trend is not None
+            and trend < -TREND_THRESHOLD
         ):
             intensity = max(
                 RECOVERY_INTENSITY,
@@ -184,6 +180,10 @@ def advance_warm_floor_policy(
                 if state.intensity >= 0.45 - 1e-9
                 else "level_1"
             )
+        if inputs.room_temperature > inputs.target_temperature + 0.2 + 1e-9:
+            # Headroom already tapers timing continuously. Crossing 0.2 K
+            # must not discard a learned maintenance intensity.
+            reason = "above_band"
     profile = compute_warm_floor_profile(replace(inputs, level=policy))
     if eligible and state.intensity is not None:
         profile = profile_for_intensity(

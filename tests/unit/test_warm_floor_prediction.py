@@ -41,6 +41,33 @@ def test_predicted_crossing_shortens_an_existing_pause_without_restarting_it():
     )
 
 
+def test_recent_bt_cooling_advances_despite_lagging_hourly_warming():
+    result = predict(
+        room=23.02,
+        slow=0.002,
+        slope_kelvin_per_min=-0.003,
+        heating_power=0.006,
+        elapsed=300,
+    )
+    assert result.advanced_start
+    assert result.profile.off_seconds == 300
+    assert result.temperature_after_60_minutes == pytest.approx(23.14)
+
+
+@pytest.mark.parametrize("power", [0.001, 0.01, 0.1])
+def test_cooling_deadline_precedes_target_crossing_for_varied_plants(power):
+    result = predict(
+        room=23.1,
+        slope_kelvin_per_min=-0.003,
+        slow=0.002,
+        heating_power=power,
+        elapsed=0,
+    )
+    assert result.minutes_to_target is not None
+    assert result.profile.off_seconds / 60 < result.minutes_to_target
+    assert result.profile.off_seconds >= 240
+
+
 def test_an_imminent_drop_can_start_at_four_minutes_but_not_before():
     result = predict(room=23.0, elapsed=120)
     assert result.profile.off_seconds == 240

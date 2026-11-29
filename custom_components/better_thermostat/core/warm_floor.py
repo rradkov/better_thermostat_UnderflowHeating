@@ -12,6 +12,7 @@ from enum import StrEnum
 import math
 
 MIN_PHASE_SECONDS = 240.0
+TREND_THRESHOLD = 0.0005
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,29 @@ def _positive(value: float | None) -> float | None:
     return value if value is not None and math.isfinite(value) and value > 0 else None
 
 
+def maintenance_trend(inputs: WarmFloorThermalInput) -> float | None:
+    """Use BT's responsive trend on a turn, otherwise its shared slow trend.
+
+    No new samples, filter or plant learner lives here. A significant recent
+    rise or fall takes precedence over the lagging one-hour derivative.
+    """
+    short = inputs.slope_kelvin_per_min
+    if short is not None and math.isfinite(short) and abs(short) > TREND_THRESHOLD:
+        return short
+    slow = inputs.slow_slope_kelvin_per_min
+    return slow if slow is not None and math.isfinite(slow) else None
+
+
+def maintenance_warming(inputs: WarmFloorThermalInput) -> bool:
+    """Detect surplus warmth using the same BT evidence as phase prediction."""
+    trend = maintenance_trend(inputs)
+    return (
+        inputs.room_temperature > inputs.target_temperature + 0.05 + 1e-9
+        and trend is not None
+        and trend > TREND_THRESHOLD
+    )
+
+
 def profile_for_intensity(
     inputs: WarmFloorThermalInput, intensity: float, structural: float
 ) -> WarmFloorProfile:
@@ -154,7 +178,10 @@ def profile_for_intensity(
         on_seconds = MIN_PHASE_SECONDS
     else:
         reserve = band + (cooling or 0.0) * MIN_PHASE_SECONDS / 60.0
-        on_seconds = 60.0 * max(0.0, reserve - excess) / heating
+        # Spread headroom over future cycles instead of subtracting it from
+        # one pulse. Subtraction pinned ON to its minimum just above target,
+        # then abruptly requested a long pulse at the next sensor step.
+        on_seconds = 60.0 * reserve / heating * reserve / (reserve + excess)
     return WarmFloorProfile(
         max(MIN_PHASE_SECONDS, on_seconds),
         max(MIN_PHASE_SECONDS, off_seconds),
@@ -198,6 +225,7 @@ class WarmFloorObservation:
     hold: bool = False
     normal_heating: bool = False
     reported_heating: bool | None = None
+    surplus_warming: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,6 +301,12 @@ def advance_warm_floor(
         else observation.off_seconds
     )
     duration = max(MIN_PHASE_SECONDS, duration)
+    if observation.surplus_warming:
+        if state.phase is WarmFloorPhase.OFF:
+            # Keep the original OFF start: cooling can release this gate
+            # immediately once the actuator's minimum pause has elapsed.
+            return WarmFloorDecision(state, False, None, "surplus_warming")
+        duration = MIN_PHASE_SECONDS
     # Recovered physical phases have unknown age and must receive one full
     # minimum interval, rather than a whole newly calculated maintenance phase.
     if state.recovered:
