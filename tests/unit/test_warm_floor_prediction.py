@@ -15,7 +15,15 @@ from custom_components.better_thermostat.core.warm_floor_prediction import (
 )
 
 
-def predict(*, room=23.1, slow=-0.2 / 60, phase=None, elapsed=600, **inputs):
+def predict(
+    *,
+    room=23.1,
+    slow=-0.2 / 60,
+    phase=None,
+    elapsed=600,
+    reported_heating=None,
+    **inputs,
+):
     return predict_warm_floor(
         WarmFloorThermalInput(
             room, 23.0, level="auto", slow_slope_kelvin_per_min=slow, **inputs
@@ -23,7 +31,98 @@ def predict(*, room=23.1, slow=-0.2 / 60, phase=None, elapsed=600, **inputs):
         WarmFloorProfile(600, 3600, 0.5, 0.7),
         WarmFloorState(WarmFloorPhase.OFF, 0) if phase is None else phase,
         elapsed,
+        reported_heating=reported_heating,
     )
+
+
+def test_recorded_flat_sensor_case_uses_bt_loss_before_crossing_target():
+    result = predict(
+        room=23.1,
+        slow=0.00127933575,
+        slope_kelvin_per_min=0.00000906488,
+        heat_loss=0.00491597945,
+        heating_power=0.01158649448,
+        reported_heating=False,
+        elapsed=0,
+    )
+    assert result.advanced_start
+    assert result.timing_source == "bt_cooling_estimate"
+    assert result.minutes_to_target == pytest.approx(20.3418, abs=0.001)
+    assert 240 < result.profile.off_seconds < 600
+
+
+def test_flat_reports_cannot_keep_postponing_the_thermal_pause_budget():
+    args = {
+        "slow": 0.002,
+        "slope_kelvin_per_min": 0,
+        "heat_loss": 0.005,
+        "heating_power": 0.01,
+        "reported_heating": False,
+    }
+    first = predict(elapsed=0, **args)
+    later = predict(elapsed=600, **args)
+    assert later.profile.off_seconds == first.profile.off_seconds
+    assert later.profile.off_seconds < 600
+
+
+@pytest.mark.parametrize("feedback", [None, True])
+def test_intended_off_cannot_invent_idle_cooling_without_feedback(feedback):
+    result = predict(
+        slow=0.002, slope_kelvin_per_min=0, heat_loss=0.005, reported_heating=feedback
+    )
+    assert not result.advanced_start
+
+
+@pytest.mark.parametrize("power", [0.001, 0.01, 0.1])
+def test_bt_loss_plans_ahead_while_the_hour_filter_still_rises(power):
+    result = predict(
+        slow=0.002,
+        slope_kelvin_per_min=0,
+        heat_loss=0.005,
+        heating_power=power,
+        reported_heating=False,
+        elapsed=0,
+    )
+    assert result.advanced_start
+    assert result.minutes_to_target is not None
+    assert result.profile.off_seconds / 60 < result.minutes_to_target
+
+
+@pytest.mark.parametrize("loss", [None, 0, float("nan"), float("inf"), 0.06])
+def test_absent_or_implausible_loss_does_not_become_a_passive_forecast(loss):
+    assert not predict(
+        slow=0.002, heat_loss=loss, reported_heating=False
+    ).advanced_start
+
+
+def test_confirmed_warming_still_vetoes_the_passive_cooling_estimate():
+    result = predict(
+        slow=0.002, slope_kelvin_per_min=0.003, heat_loss=0.005, reported_heating=False
+    )
+    assert not result.advanced_start
+
+
+def test_learned_idle_loss_never_shortens_an_on_phase():
+    result = predict(
+        slow=0.002,
+        heat_loss=0.005,
+        reported_heating=False,
+        phase=WarmFloorState(WarmFloorPhase.ON, 0),
+    )
+    assert not result.advanced_start
+
+
+def test_bt_idle_model_remains_usable_while_the_slow_filter_warms_up():
+    result = predict(
+        slow=None,
+        slope_kelvin_per_min=0,
+        heat_loss=0.005,
+        heating_power=0.01,
+        reported_heating=False,
+    )
+    assert result.advanced_start
+    assert result.temperature_after_60_minutes is None
+    assert result.timing_source == "bt_cooling_estimate"
 
 
 def test_predicted_crossing_shortens_an_existing_pause_without_restarting_it():

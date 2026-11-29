@@ -9,6 +9,7 @@ from .warm_floor import (
     WarmFloorProfile,
     WarmFloorState,
     WarmFloorThermalInput,
+    maintenance_cooling,
     maintenance_trend,
 )
 from .warm_floor_policy import TREND_THRESHOLD
@@ -24,6 +25,8 @@ class WarmFloorPrediction:
     minutes_to_target: float | None = None
     response_lead_minutes: float | None = None
     advanced_start: bool = False
+    timing_slope_kelvin_per_min: float | None = None
+    timing_source: str | None = None
 
 
 def predict_warm_floor(
@@ -31,6 +34,8 @@ def predict_warm_floor(
     profile: WarmFloorProfile,
     phase: WarmFloorState,
     now_monotonic: float,
+    *,
+    reported_heating: bool | None = None,
 ) -> WarmFloorPrediction:
     """Shorten OFF against its original start, respecting observed warming.
 
@@ -48,8 +53,22 @@ def predict_warm_floor(
             inputs.room_temperature + slope * 60.0,
         )
     slope = maintenance_trend(inputs)
+    source = "bt_temperature_trend"
+    cooling = maintenance_cooling(inputs)
+    if (
+        phase.phase is WarmFloorPhase.OFF
+        and reported_heating is False
+        and (inputs.slope_kelvin_per_min or 0.0) <= TREND_THRESHOLD
+        and cooling is not None
+        and cooling <= 0.05
+    ):
+        # A flat quantized sensor and a lagging positive EMA do not erase
+        # BT's measured idle losses. Intent alone cannot confirm passive OFF.
+        slope = min(slope or 0.0, -cooling)
+        source = "bt_cooling_estimate"
     if slope is None or abs(slope) > 0.05:
         return result
+    result = replace(result, timing_slope_kelvin_per_min=slope, timing_source=source)
     predicted_room = inputs.room_temperature
     if (
         slope >= -TREND_THRESHOLD
@@ -70,7 +89,11 @@ def predict_warm_floor(
     if phase.phase is not WarmFloorPhase.OFF or phase.started_monotonic is None:
         return result
     elapsed = max(0.0, now_monotonic - phase.started_monotonic)
-    duration = max(MIN_PHASE_SECONDS, elapsed + max(0.0, minutes - lead) * 60.0)
+    # A confirmed idle interval gets a thermal pause budget from its original
+    # start. A flat/quantized reading must not push that budget forward on
+    # every tick. Live trend projections still refer to the current BT filter.
+    anchor = 0.0 if source == "bt_cooling_estimate" else elapsed
+    duration = max(MIN_PHASE_SECONDS, anchor + max(0.0, minutes - lead) * 60.0)
     duration = min(profile.off_seconds, duration)
     return replace(
         result,

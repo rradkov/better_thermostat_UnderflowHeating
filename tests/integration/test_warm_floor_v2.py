@@ -6,6 +6,7 @@ from unittest.mock import patch
 from homeassistant.components.climate import HVACMode
 from homeassistant.core import State
 from homeassistant.helpers import entity_registry as er
+import pytest
 from pytest_homeassistant.common import MockConfigEntry, mock_restore_cache
 
 from custom_components.better_thermostat.core.clock import FakeClock
@@ -303,6 +304,44 @@ async def test_bt_recent_cooling_releases_surplus_pause_for_both_circuits(hass):
     for entity, trv in host.real_trvs.items():
         assert trv.warm_floor_status["phase"] == "on"
         assert hass.states.get(entity).attributes["temperature"] > 23.1
+
+
+@pytest.mark.parametrize("level", ["auto", "level_1", "level_2", "level_3"])
+async def test_confirmed_idle_loss_starts_before_target_despite_lagging_ema(
+    hass, level
+):
+    _, host = await start_floor(hass)
+    clock = host.clock
+    assert isinstance(clock, FakeClock)
+    clock.advance(3600)
+    set_room_sensor(hass, 23.02)
+    host.room_temperature = host.room_temperature_filtered = 23.02
+    host.temperature_slope = 0.0
+    host.temperature_slope_1h = 0.002
+    host.heat_loss_rate = 0.005
+    host.heating_power = 0.01
+    for entity, trv in host.real_trvs.items():
+        trv.advanced["warm_floor_level"] = level
+        trv.warm_floor_state = WarmFloorState(
+            WarmFloorPhase.OFF, clock.monotonic() - 239
+        )
+        trv.warm_floor_commanded_phase = "off"
+        state = hass.states.get(entity)
+        hass.states.async_set(
+            entity, state.state, {**state.attributes, "hvac_action": "idle"}
+        )
+    await cycle(host)
+    assert all(
+        trv.warm_floor_status["phase"] == "off" for trv in host.real_trvs.values()
+    )
+    clock.advance(1)
+    await cycle(host)
+    for entity, trv in host.real_trvs.items():
+        assert trv.warm_floor_status["phase"] == "on"
+        forecast = trv.warm_floor_status["forecast"]
+        assert isinstance(forecast, dict)
+        assert forecast["timing_source"] == "bt_cooling_estimate"
+        assert hass.states.get(entity).attributes["temperature"] > 23.02
 
 
 async def test_native_bt_learners_include_actual_maintenance_and_residual_heat(hass):

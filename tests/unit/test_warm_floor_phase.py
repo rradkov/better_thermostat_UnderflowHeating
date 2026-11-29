@@ -2,11 +2,15 @@
 
 from dataclasses import replace
 
+import pytest
+
 from custom_components.better_thermostat.core.warm_floor import (
     WarmFloorObservation,
     WarmFloorPhase,
     WarmFloorState,
+    WarmFloorThermalInput,
     advance_warm_floor,
+    maintenance_warming,
 )
 
 
@@ -128,3 +132,29 @@ def test_surplus_warming_finishes_an_existing_pulse_after_actuator_minimum():
     ).maintenance_on
     stopped = advance_warm_floor(observation(240, surplus_warming=True), state)
     assert not stopped.maintenance_on
+
+
+@pytest.mark.parametrize(
+    "short,slow,expected",
+    [
+        (0, 0.002, False),
+        (-0.002, 0.002, False),
+        (0.002, -0.002, True),
+        (None, 0.002, True),
+        (float("nan"), 0.002, True),
+        (None, None, False),
+        (0.002, 0.002, False),
+    ],
+)
+def test_surplus_gate_requires_current_warming_above_the_noise_band(
+    short, slow, expected
+):
+    room = 23.0 if short == slow == 0.002 else 23.1
+    assert (
+        maintenance_warming(
+            WarmFloorThermalInput(
+                room, 23, slope_kelvin_per_min=short, slow_slope_kelvin_per_min=slow
+            )
+        )
+        is expected
+    )

@@ -187,6 +187,15 @@ def apply_warm_floor(
         max_backoff=settings["warm_floor_max_backoff"],
     )
     profile = compute_warm_floor_profile(thermal)
+    state = host.hass.states.get(entity_id)
+    reported_action = state.attributes.get("hvac_action") if state is not None else None
+    feedback = (
+        True
+        if reported_action == "heating"
+        else False
+        if reported_action in ("idle", "off")
+        else None
+    )
     ceiling = min(snapshot.heat_target_temperature + 5.0, trv.max_temp)
     blocked = blocked or room >= ceiling
     policy = settings["warm_floor_level"]
@@ -231,19 +240,11 @@ def apply_warm_floor(
                     profile,
                     trv.warm_floor_state if generic else WarmFloorState(),
                     snapshot.now_monotonic,
+                    reported_heating=feedback,
                 )
                 profile = prediction.profile
                 if prediction.advanced_start:
                     policy_reason = "anticipating"
-    state = host.hass.states.get(entity_id)
-    reported_action = state.attributes.get("hvac_action") if state is not None else None
-    feedback = (
-        True
-        if reported_action == "heating"
-        else False
-        if reported_action in ("idle", "off")
-        else None
-    )
     decision = advance_warm_floor(
         WarmFloorObservation(
             snapshot.now_monotonic,

@@ -130,12 +130,33 @@ def maintenance_trend(inputs: WarmFloorThermalInput) -> float | None:
 
 def maintenance_warming(inputs: WarmFloorThermalInput) -> bool:
     """Detect surplus warmth using the same BT evidence as phase prediction."""
-    trend = maintenance_trend(inputs)
+    # A rising hourly EMA can merely be catching up with an earlier pulse.
+    # With a usable short trend, require evidence that warming continues now.
+    trend = inputs.slope_kelvin_per_min
+    if trend is None or not math.isfinite(trend):
+        trend = maintenance_trend(inputs)
     return (
         inputs.room_temperature > inputs.target_temperature + 0.05 + 1e-9
         and trend is not None
         and trend > TREND_THRESHOLD
     )
+
+
+def maintenance_cooling(inputs: WarmFloorThermalInput) -> float | None:
+    """Share BT's learned cooling estimate between duty and OFF planning."""
+    slope = inputs.slope_kelvin_per_min or 0.0
+    cooling = _positive(inputs.heat_loss)
+    if math.isfinite(slope) and slope < 0:
+        cooling = max(cooling or 0.0, -slope)
+    slow_slope = inputs.slow_slope_kelvin_per_min
+    if (
+        slow_slope is not None
+        and math.isfinite(slow_slope)
+        and slow_slope < 0
+        and slope <= 0
+    ):
+        cooling = max(cooling or 0.0, -slow_slope)
+    return cooling
 
 
 def profile_for_intensity(
@@ -151,17 +172,7 @@ def profile_for_intensity(
     strength = _clamp(intensity, 0.15, 1.0)
     slope = inputs.slope_kelvin_per_min or 0.0
     excess = max(0.0, inputs.room_temperature - inputs.target_temperature)
-    cooling = _positive(inputs.heat_loss)
-    if math.isfinite(slope) and slope < 0:
-        cooling = max(cooling or 0.0, -slope)
-    slow_slope = inputs.slow_slope_kelvin_per_min
-    if (
-        slow_slope is not None
-        and math.isfinite(slow_slope)
-        and slow_slope < 0
-        and slope <= 0
-    ):
-        cooling = max(cooling or 0.0, -slow_slope)
+    cooling = maintenance_cooling(inputs)
     heating = _positive(inputs.heating_power)
     # Residual warming shortens heating even when it came from another source.
     if math.isfinite(slope) and slope > 0:

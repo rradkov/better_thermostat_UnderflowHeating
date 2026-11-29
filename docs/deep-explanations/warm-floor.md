@@ -151,11 +151,20 @@ trend, while a positive short trend prevents early starts. The prediction never
 extends the ordinary pause or resets its start. Four minutes OFF remain mandatory.
 Custom uses the physical duration calculation without predictive early starts.
 
-For timed actuators, a room more than 0.05°C above target and still warming
+When the device confirms idle/off and the short BT trend does not show warming,
+the same BT cooling estimate used for duty sizing also bounds the pause. Its
+headroom budget accounts for the planning lead and stays anchored to the original
+OFF start. A flat quantized sensor or a still-positive hourly EMA therefore
+cannot keep postponing heating. A command or unknown feedback is insufficient
+to assume passive cooling. No second room model or learner is introduced.
+
+For timed actuators, a room more than 0.05°C above target and currently warming
 skips the next pulse (`reason: surplus_warming`). An existing ON finishes its
 four-minute minimum before pausing. The original OFF start is retained, so
 confirmed cooling can release the pause without another artificial wait.
 This does not change normal heating below target or bypass safety gates.
+An available flat short trend does not confirm residual warming merely because
+the hourly EMA is still catching up with an earlier pulse.
 
 The planning lead remains 10 minutes when gain is unavailable. With valid gain,
 it is four minutes plus the estimated time to deliver 0.1°C, bounded to 4–30
@@ -169,3 +178,5 @@ second time. Estimates do not replace actual room measurements.
 Per-circuit `forecast` separates estimated temperatures, minutes to target,
 planning lead and `advanced_start` from the actual room reading.
 `decision_reason: anticipating` identifies a shortened predictive pause.
+`timing_source` and `timing_slope_kelvin_per_min` identify the BT estimate used
+for the pause budget; hourly temperature projections remain separate diagnostics.
