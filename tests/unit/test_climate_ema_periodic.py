@@ -64,7 +64,7 @@ async def test_skips_while_startup_running(bt):
 @pytest.mark.asyncio
 async def test_a_quiet_tick_still_checkpoints_filter_history(bt):
     """Stable displayed temperatures cannot leave the restart checkpoint stale."""
-    bt._minute_tick_attributes = lambda: dict[str, object]()
+    bt._minute_tick_attributes = dict[str, object]
     with patch(_EMA, _filter_update(20.0)):
         await BetterThermostat._async_update_ema_periodic(bt)
     bt.async_write_ha_state.assert_not_called()
