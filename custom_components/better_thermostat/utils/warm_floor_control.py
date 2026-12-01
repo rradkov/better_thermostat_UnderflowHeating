@@ -138,6 +138,7 @@ def apply_warm_floor(
         None,
     )
     balance = trv.calibration_balance
+    report_threshold = None
     if balance is not None:
         if balance["controller"] == "mpc_calibration":
             key = (
@@ -152,6 +153,7 @@ def apply_warm_floor(
             if mpc.solar_gain_est is not None:
                 solar = mpc.solar_gain_est * snapshot.solar_intensity
         elif balance["controller"] == "mpc_v2_calibration":
+            report_threshold = balance["debug"].get("room_report_threshold_kelvin")
             disturbance = balance["debug"]["D_hat_K_per_min"]
             time_constant = balance["debug"]["tau_room_min"]
             if math.isfinite(time_constant) and time_constant > 0:
@@ -176,6 +178,7 @@ def apply_warm_floor(
         short_average=snapshot.room_temperature_filtered,
         long_average=host.room_temperature_ema_1h,
         slow_slope_kelvin_per_min=host.temperature_slope_1h,
+        report_threshold_kelvin=report_threshold,
         heat_loss=loss,
         heating_power=power,
         insulation=insulation,
@@ -222,6 +225,10 @@ def apply_warm_floor(
                 trv.warm_floor_policy_state,
                 _room_report(host, room),
                 eligible=not normal,
+                reported_heating=feedback,
+                maintenance_active=trv.warm_floor_status.get("reason")
+                in ("startup", "maintenance", "surplus_warming", "thermal_reserve")
+                and not host.learning_held,
             )
             trv.warm_floor_policy_state = policy_decision.state
             profile, policy, policy_reason = (
@@ -257,6 +264,9 @@ def apply_warm_floor(
             normal,
             feedback,
             surplus_warming=maintenance_warming(thermal),
+            maintenance_needed=prediction.maintenance_needed
+            if prediction is not None
+            else True,
         ),
         trv.warm_floor_state,
     )
@@ -264,12 +274,15 @@ def apply_warm_floor(
     trv.warm_floor_status = {
         "reason": decision.reason,
         "phase": decision.state.phase.value
-        if decision.reason in ("startup", "maintenance", "surplus_warming")
+        if decision.reason
+        in ("startup", "maintenance", "surplus_warming", "thermal_reserve")
         else None,
         "remaining_seconds": decision.remaining_seconds,
         "on_seconds": profile.on_seconds,
         "off_seconds": profile.off_seconds,
         "intensity": profile.intensity,
+        "comfort_reserve_kelvin": profile.reserve_kelvin,
+        "cycle_recovery_intensity": trv.warm_floor_policy_state.retained_intensity,
         "decision_level": policy,
         "decision_reason": policy_reason,
         "slow_trend_kelvin_per_min": slow_slope,

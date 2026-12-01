@@ -991,6 +991,11 @@ def _compute_mpc_v2_balance(
             "D_hat_K_per_min": diagnostics.D_hat_K_per_min,
             "tau_room_min": diagnostics.tau_room_min,
             "coupling_rad_room": diagnostics.coupling_rad_room,
+            "room_report_threshold_kelvin": (
+                mpc_v2_state.controller.report_band.threshold_K
+                if mpc_v2_state.controller is not None
+                else None
+            ),
             "group_valve_pct": group_valve_percent,
             "distributed_valve_pct": this_trv_percent,
             "controller_version": "v2",

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import json
 import logging
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, NotRequired, Protocol, TypedDict
 
 from custom_components.better_thermostat.utils.calibration.mpc import MpcDebugInfo
 from custom_components.better_thermostat.utils.calibration.pid import PIDDebugInfo
@@ -82,6 +82,7 @@ MpcV2BalanceDebugInfo = TypedDict(  # noqa: UP013
         "controller_version": Literal["v2"],
         "reid_tau_room": float | None,
         "reid_gain": float | None,
+        "room_report_threshold_kelvin": NotRequired[float | None],
     },
 )
 

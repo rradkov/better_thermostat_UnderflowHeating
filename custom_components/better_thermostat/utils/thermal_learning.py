@@ -215,6 +215,7 @@ class HeatingPowerTracker:
         is never evaluated; the next one starts with the next heating start.
         """
         action_changed = current_action != self._prev_action
+        cycle_result = None
 
         if learning_paused:
             self.abort_cycle()
@@ -225,6 +226,16 @@ class HeatingPowerTracker:
             and current_action == HVACAction.HEATING
             and self._prev_action != HVACAction.HEATING
         ):
+            # A coarse sensor can first report the post-peak drop on the
+            # very reading that restarts heat. Finish the previous cycle
+            # before replacing its start and losing the measured response.
+            cycle_result = self._maybe_finalize(
+                room_temperature,
+                now,
+                heat_target_temperature=heat_target_temperature,
+                outdoor_temperature=outdoor_temperature,
+                heating_restarting=True,
+            )
             self.start = Reading(room_temperature, now)
             self.end = None
 
@@ -247,7 +258,7 @@ class HeatingPowerTracker:
             self.end = Reading(room_temperature, now)
 
         # --- Finalization criteria ---
-        cycle_result = self._maybe_finalize(
+        cycle_result = cycle_result or self._maybe_finalize(
             room_temperature,
             now,
             heat_target_temperature=heat_target_temperature,
@@ -289,6 +300,7 @@ class HeatingPowerTracker:
         *,
         heat_target_temperature: float,
         outdoor_temperature: float | None,
+        heating_restarting: bool = False,
     ) -> CycleResult | None:
         """Check finalization criteria and compute a new EMA value if met."""
         finalize = False
@@ -297,6 +309,8 @@ class HeatingPowerTracker:
         if start is not None and end is not None and room_temperature < end.temperature:
             finalize = True
         elif end is not None and (now - end.ts) > timedelta(minutes=_TIMEOUT_MIN):
+            finalize = True
+        elif heating_restarting and start is not None and end is not None:
             finalize = True
 
         if not finalize:
@@ -473,6 +487,11 @@ class HeatLossTracker:
         # Finalize when heating restarts
         cycle_result: CycleResult | None = None
         if current_action == HVACAction.HEATING and self.start is not None:
+            # This boundary reading still closes the preceding idle interval.
+            # In particular, do not discard a sensor step below the target
+            # just because that same reading has requested normal heating.
+            if self.end is None or room_temperature < self.end.temperature:
+                self.end = Reading(room_temperature, now)
             cycle_result = self._finalize()
 
         self._prev_action = current_action

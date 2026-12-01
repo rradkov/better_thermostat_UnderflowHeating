@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 import math
 
 from .warm_floor import (
+    TEMPERATURE_NOISE,
     TREND_THRESHOLD,
     WarmFloorProfile,
     WarmFloorThermalInput,
@@ -17,7 +18,6 @@ from .warm_floor import (
 MAX_OFF_SECONDS = 3600.0
 STABILITY_SECONDS = 1800.0
 REDUCTION_SECONDS = 900.0
-TEMPERATURE_NOISE = 0.05
 RECOVERY_INTENSITY = 0.8
 INTENSITY_STEP = 0.05
 
@@ -43,6 +43,8 @@ class WarmFloorPolicyState:
     last_report: FloorReport | None = None
     stable_temperature: float | None = None
     level: str | None = None
+    maintenance_observed: bool = False
+    retained_intensity: float | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ def advance_warm_floor_policy(
     report: FloorReport | None,
     *,
     eligible: bool = True,
+    reported_heating: bool | None = None,
+    maintenance_active: bool = False,
 ) -> WarmFloorPolicyDecision:
     """Adapt every preset on real reports without relearning room physics.
 
@@ -85,6 +89,41 @@ def advance_warm_floor_policy(
     if fresh:
         state = replace(state, last_report=report)
     eligible = eligible and inputs.room_temperature >= inputs.target_temperature
+    observed = (
+        state.maintenance_observed
+        if maintenance_active and reported_heating is not None
+        else False
+    )
+    if (
+        fresh
+        and report is not None
+        and previous is not None
+        and observed
+        and previous.temperature >= inputs.target_temperature
+        and report.temperature < inputs.target_temperature - TEMPERATURE_NOISE
+    ):
+        # This is an outcome of an observed attempt, not a second estimate
+        # of gain/loss. Normal BT heating keeps ownership below the target.
+        retained = min(
+            1.0,
+            max(
+                RECOVERY_INTENSITY,
+                (state.intensity or 0.0) + INTENSITY_STEP,
+                (state.retained_intensity or 0.0) + INTENSITY_STEP,
+            ),
+        )
+        state = replace(
+            state,
+            intensity=retained,
+            retained_intensity=retained,
+            stable_since=None,
+            stable_temperature=None,
+            reason="maintenance_failed",
+        )
+        observed = False
+    if eligible and maintenance_active and reported_heating is True:
+        observed = True
+    state = replace(state, maintenance_observed=observed)
     slope = inputs.slow_slope_kelvin_per_min
     if slope is not None and not math.isfinite(slope):
         slope = None
@@ -95,7 +134,12 @@ def advance_warm_floor_policy(
         reason = "normal_heating"
     elif trend is not None and trend > TREND_THRESHOLD:
         policy = "level_1" if automatic else policy
-        state = replace(state, intensity=None, stable_since=None, reason="warming")
+        state = replace(
+            state,
+            intensity=state.retained_intensity,
+            stable_since=None,
+            reason="warming",
+        )
         reason = state.reason
     else:
         if state.intensity is None:
@@ -164,6 +208,9 @@ def advance_warm_floor_policy(
                         state,
                         rollback_intensity=state.intensity,
                         intensity=max(floor, state.intensity - INTENSITY_STEP),
+                        retained_intensity=max(floor, state.intensity - INTENSITY_STEP)
+                        if state.retained_intensity is not None
+                        else None,
                         last_reduction=report.timestamp,
                         reason="maintaining"
                         if state.intensity <= floor + 1e-9
@@ -172,18 +219,18 @@ def advance_warm_floor_policy(
             else:
                 state = replace(state, stable_since=None, stable_temperature=None)
         reason = state.reason
-        if automatic and state.intensity is not None:
-            policy = (
-                "level_3"
-                if state.intensity >= 0.7 - 1e-9
-                else "level_2"
-                if state.intensity >= 0.45 - 1e-9
-                else "level_1"
-            )
         if inputs.room_temperature > inputs.target_temperature + 0.2 + 1e-9:
             # Headroom already tapers timing continuously. Crossing 0.2 K
             # must not discard a learned maintenance intensity.
             reason = "above_band"
+    if automatic and eligible and state.intensity is not None:
+        policy = (
+            "level_3"
+            if state.intensity >= 0.7 - 1e-9
+            else "level_2"
+            if state.intensity >= 0.45 - 1e-9
+            else "level_1"
+        )
     profile = compute_warm_floor_profile(replace(inputs, level=policy))
     if eligible and state.intensity is not None:
         profile = profile_for_intensity(

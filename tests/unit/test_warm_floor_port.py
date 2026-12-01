@@ -93,9 +93,9 @@ def test_pulse_and_release_cover_different_grids_and_sensors(hass, step):
     assert trv.warm_floor_status["write_result"] == "pending"
 
 
-def test_sparse_valid_reading_keeps_a_timed_cycle(hass):
+def test_sparse_valid_reading_near_target_keeps_a_timed_cycle(hass):
     host, trv, snapshot, desired = host_and_snapshot(hass)
-    snapshot = replace(snapshot, now_monotonic=3600.0)
+    snapshot = replace(snapshot, now_monotonic=3600.0, room_temperature=23.02)
     trv.warm_floor_state = WarmFloorState(WarmFloorPhase.OFF, 0.0)
     first, _ = apply_warm_floor(host, trv.entity_id, snapshot, desired, 23.0, None)
     assert first is not None and first > 23.4

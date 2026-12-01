@@ -104,6 +104,12 @@ suspends learning for that interval. Existing learning pause, open-contact and
 cooling exclusions remain in force. This reuses the normal learner, including
 its handling of heat that continues to arrive after heating stops.
 
+A reading that restarts heating also closes the preceding idle interval: a
+coarse step below target must not disappear from heat-loss learning. Likewise,
+the last observed heating peak is finalized before a new heating start replaces
+the previous cycle. These fixes live in BT's shared trackers and also apply
+outside Warm Floor; no maintenance-specific physics learner is created.
+
 Auto begins with Balanced. Fresh accepted sensor reports and the shared slow
 trend can strengthen maintenance near target. Eco, Balanced and Keep it Hot
 adapt too, while retaining their selected level. Auto can choose a level.
@@ -122,12 +128,31 @@ cannot prove stability. Renewed cooling restores strong maintenance. Changing
 the target or level discards policy adaptation; BT's shared room filters and
 learned physical response remain owned by BT.
 
+If an accepted reading crosses below target after an actual maintenance heating
+attempt, policy retains a stronger intensity for the next attempt. The first
+failure requests at least 0.8; subsequent failed attempts can add 0.05, up to 1.
+Repeated readings, an initial cold start, unknown feedback and unowned periods
+cannot create failures. Normal BT heating keeps ownership below target, while
+the retained intensity survives recovery and the ensuing positive filter tail.
+Confirmed stability tapers it through the same existing stability rules.
+Target/preset changes and upstream blocks discard the policy memory; BT's saved
+plant learning remains intact. A learning hold cannot arm a new attempt.
+
 All original safety controls retain priority. ON/OFF minimums remain four
 minutes; device hysteresis, device-specific minimum cycles, limits, write pacing,
 OFF, open contacts, device release and HOLD still apply. Below target, ordinary
 BT room heating takes over. Auto retains its 60-minute maximum planned pause;
 the other presets retain temperature-driven pauses without that extra cap.
 No pause deadline overrides a safety block or forces a device to heat.
+
+For timed actuators, an expired planned pause also requires a thermal need.
+The cooling budget includes the selected comfort reserve. A large measured
+surplus still vetoes a new pulse even when the timer expires. The existing MPC
+v2 sensor report band, when available, supplies the uncertainty around coarse
+readings; Warm Floor neither observes new steps nor builds another band.
+Without it, the existing temperature-noise allowance is used. Status reports
+`reason: thermal_reserve`, `comfort_reserve_kelvin` and
+`cycle_recovery_intensity` separately from planned ON/OFF durations.
 
 ## Predictive timing
 
@@ -165,6 +190,10 @@ confirmed cooling can release the pause without another artificial wait.
 This does not change normal heating below target or bypass safety gates.
 An available flat short trend does not confirm residual warming merely because
 the hourly EMA is still catching up with an earlier pulse.
+With a valid BT loss estimate, a positive short derivative whose filtered value
+has reached the raw reading within the existing noise allowance, and whose rate
+does not exceed that loss estimate, can be a settling filter tail. It does not
+veto a due cooling budget. A material new rise still suppresses maintenance.
 
 The planning lead remains 10 minutes when gain is unavailable. With valid gain,
 it is four minutes plus the estimated time to deliver 0.1°C, bounded to 4–30

@@ -5,11 +5,13 @@ import math
 
 from .warm_floor import (
     MIN_PHASE_SECONDS,
+    TEMPERATURE_NOISE,
     WarmFloorPhase,
     WarmFloorProfile,
     WarmFloorState,
     WarmFloorThermalInput,
     maintenance_cooling,
+    maintenance_rising,
     maintenance_trend,
 )
 from .warm_floor_policy import TREND_THRESHOLD
@@ -27,6 +29,7 @@ class WarmFloorPrediction:
     advanced_start: bool = False
     timing_slope_kelvin_per_min: float | None = None
     timing_source: str | None = None
+    maintenance_needed: bool = True
 
 
 def predict_warm_floor(
@@ -43,6 +46,12 @@ def predict_warm_floor(
     signal. The filter already advances in BT; report age is not added again.
     """
     unavailable = WarmFloorPrediction(profile)
+    needed = (
+        phase.phase is not WarmFloorPhase.OFF
+        or profile.reserve_kelvin <= 0.0
+        or inputs.room_temperature <= inputs.target_temperature + profile.reserve_kelvin
+    )
+    unavailable = replace(unavailable, maintenance_needed=needed)
     slope = inputs.slow_slope_kelvin_per_min
     if slope is None or not math.isfinite(slope) or abs(slope) > 0.05:
         result = unavailable
@@ -51,6 +60,7 @@ def predict_warm_floor(
             profile,
             inputs.room_temperature + slope * 30.0,
             inputs.room_temperature + slope * 60.0,
+            maintenance_needed=needed,
         )
     slope = maintenance_trend(inputs)
     source = "bt_temperature_trend"
@@ -58,7 +68,7 @@ def predict_warm_floor(
     if (
         phase.phase is WarmFloorPhase.OFF
         and reported_heating is False
-        and (inputs.slope_kelvin_per_min or 0.0) <= TREND_THRESHOLD
+        and not maintenance_rising(inputs)
         and cooling is not None
         and cooling <= 0.05
     ):
@@ -72,7 +82,7 @@ def predict_warm_floor(
     predicted_room = inputs.room_temperature
     if (
         slope >= -TREND_THRESHOLD
-        or (inputs.slope_kelvin_per_min or 0.0) > TREND_THRESHOLD
+        or maintenance_rising(inputs)
         or inputs.room_temperature < inputs.target_temperature
     ):
         return result
@@ -93,10 +103,27 @@ def predict_warm_floor(
     # start. A flat/quantized reading must not push that budget forward on
     # every tick. Live trend projections still refer to the current BT filter.
     anchor = 0.0 if source == "bt_cooling_estimate" else elapsed
-    duration = max(MIN_PHASE_SECONDS, anchor + max(0.0, minutes - lead) * 60.0)
+    reserve_minutes = profile.reserve_kelvin / -slope
+    duration = max(
+        MIN_PHASE_SECONDS, anchor + max(0.0, minutes - reserve_minutes - lead) * 60.0
+    )
+    threshold = inputs.report_threshold_kelvin
+    uncertainty = (
+        threshold
+        if threshold is not None and math.isfinite(threshold) and 0 < threshold <= 1.0
+        else TEMPERATURE_NOISE
+    )
+    # A timer does not spend a measured multi-degree surplus. Reuse BT's
+    # sensor report band to allow for an unseen drop in coarse sensors.
+    near_target = (
+        predicted_room - inputs.target_temperature
+        <= profile.reserve_kelvin + uncertainty + (-slope) * lead
+    )
+    needed = elapsed >= duration and near_target
     duration = min(profile.off_seconds, duration)
     return replace(
         result,
         profile=replace(profile, off_seconds=duration),
         advanced_start=duration < profile.off_seconds,
+        maintenance_needed=needed if profile.reserve_kelvin > 0 else True,
     )

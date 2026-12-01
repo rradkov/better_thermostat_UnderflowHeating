@@ -3,7 +3,7 @@
 from dataclasses import replace
 from unittest.mock import patch
 
-from homeassistant.components.climate import HVACMode
+from homeassistant.components.climate import HVACAction, HVACMode
 from homeassistant.core import State
 from homeassistant.helpers import entity_registry as er
 import pytest
@@ -36,9 +36,15 @@ from .device_profiles import GENERIC_HEAT_TRV, SPARE_HEAT_TRV, GroupScenario
 FLOOR_PAIR = GroupScenario("floor_pair", (GENERIC_HEAT_TRV, SPARE_HEAT_TRV))
 
 
-async def start_floor(hass, *, saved=True, boost=False, custom=False):
+async def start_floor(
+    hass, *, saved=True, boost=False, custom=False, reported_action=None
+):
     set_room_sensor(hass, 23.4)
-    await build_devices(hass, *FLOOR_PAIR.profiles)
+    devices = await build_devices(hass, *FLOOR_PAIR.profiles)
+    if reported_action is not None:
+        for device in devices:
+            device._attr_hvac_action = reported_action
+            device.async_write_ha_state()
     template = make_entry(FLOOR_PAIR)
     data = dict(template.data)
     data["underfloor_heating_enabled"] = True
@@ -285,7 +291,7 @@ async def test_bt_recent_cooling_releases_surplus_pause_for_both_circuits(hass):
     clock = host.clock
     assert isinstance(clock, FakeClock)
     host.room_temperature = 23.1
-    host.room_temperature_filtered = 23.1
+    host.room_temperature_filtered = 22.9
     host.temperature_slope_1h = 0.002
     host.temperature_slope = 0.002
     set_room_sensor(hass, 23.1)
@@ -384,3 +390,77 @@ async def test_native_bt_learners_include_actual_maintenance_and_residual_heat(h
     await host.calculate_heat_loss()
     assert host.last_heat_loss_stats
     assert host.last_heat_loss_stats[-1]["delta_kelvin"] == 0.2
+
+
+async def test_native_learning_keeps_both_cycles_on_a_target_crossing(hass):
+    _, host = await start_floor(hass)
+    host.config = replace(host.config, tolerance=0)
+    clock = host.clock
+    assert isinstance(clock, FakeClock)
+
+    def feedback(action):
+        for entity in host.real_trvs:
+            state = hass.states.get(entity)
+            hass.states.async_set(
+                entity, state.state, {**state.attributes, "hvac_action": action}
+            )
+
+    host.room_temperature = 22.8
+    feedback("heating")
+    await host.calculate_heating_power()
+    host.room_temperature = 23.3
+    feedback("idle")
+    clock.advance(2400)
+    await host.calculate_heating_power()
+    await host.calculate_heat_loss()
+    clock.advance(1620)
+    host.room_temperature = 22.8
+    await host.calculate_heating_power()
+    await host.calculate_heat_loss()
+    assert host.last_heating_power_stats[-1]["delta_kelvin"] == 0.5
+    assert host.last_heat_loss_stats[-1]["delta_kelvin"] == 0.5
+
+
+@pytest.mark.parametrize("level", ["auto", "level_1", "level_2", "level_3"])
+async def test_running_floor_retains_a_failed_attempt_and_off_still_wins(hass, level):
+    _, host = await start_floor(hass, reported_action=HVACAction.HEATING)
+    host.config = replace(host.config, tolerance=0)
+    clock = host.clock
+    assert isinstance(clock, FakeClock)
+
+    async def report(value, elapsed):
+        clock.advance(elapsed)
+        set_room_sensor(hass, value)
+        hass.states.get(SENSOR_ID).last_reported = clock.now()
+        host.room_temperature = host.room_temperature_filtered = value
+        host.temperature_slope = 0
+        host.temperature_slope_1h = 0.002
+        await cycle(host)
+
+    for entity, trv in host.real_trvs.items():
+        trv.advanced["warm_floor_level"] = level
+        trv.warm_floor_state = WarmFloorState(WarmFloorPhase.ON, clock.monotonic())
+        state = hass.states.get(entity)
+        hass.states.async_set(
+            entity, state.state, {**state.attributes, "hvac_action": "heating"}
+        )
+    await report(23, 30)
+    assert all(
+        trv.warm_floor_policy_state.maintenance_observed
+        for trv in host.real_trvs.values()
+    )
+    await report(22.8, 600)
+    assert all(
+        trv.warm_floor_policy_state.retained_intensity is not None
+        for trv in host.real_trvs.values()
+    )
+    await report(23.1, 2400)
+    for trv in host.real_trvs.values():
+        retained = trv.warm_floor_policy_state.retained_intensity
+        assert retained is not None and retained >= 0.8
+        assert trv.warm_floor_status["cycle_recovery_intensity"] == retained
+    await host.async_set_hvac_mode(HVACMode.OFF)
+    await cycle(host)
+    for trv in host.real_trvs.values():
+        assert trv.warm_floor_policy_state.retained_intensity is None
+        assert trv.warm_floor_status["reason"] == "blocked"

@@ -13,6 +13,7 @@ import math
 
 MIN_PHASE_SECONDS = 240.0
 TREND_THRESHOLD = 0.0005
+TEMPERATURE_NOISE = 0.05
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,7 @@ class WarmFloorThermalInput:
     level: str = "level_2"
     max_backoff: float = 1.5
     slow_slope_kelvin_per_min: float | None = None
+    report_threshold_kelvin: float | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,7 @@ class WarmFloorProfile:
     off_seconds: float
     structural_scale: float
     intensity: float
+    reserve_kelvin: float = 0.0
 
 
 def _clamp(value: float, lower: float, upper: float) -> float:
@@ -128,17 +131,31 @@ def maintenance_trend(inputs: WarmFloorThermalInput) -> float | None:
     return slow if slow is not None and math.isfinite(slow) else None
 
 
-def maintenance_warming(inputs: WarmFloorThermalInput) -> bool:
-    """Detect surplus warmth using the same BT evidence as phase prediction."""
+def maintenance_rising(inputs: WarmFloorThermalInput) -> bool:
+    """Distinguish a material BT rise from its filter finishing an old step."""
     # A rising hourly EMA can merely be catching up with an earlier pulse.
     # With a usable short trend, require evidence that warming continues now.
     trend = inputs.slope_kelvin_per_min
     if trend is None or not math.isfinite(trend):
         trend = maintenance_trend(inputs)
-    return (
-        inputs.room_temperature > inputs.target_temperature + 0.05 + 1e-9
+    average = inputs.short_average
+    loss = _positive(inputs.heat_loss)
+    settled = (
+        average is not None
+        and math.isfinite(average)
+        and abs(inputs.room_temperature - average) <= TEMPERATURE_NOISE + 1e-9
+        and loss is not None
         and trend is not None
-        and trend > TREND_THRESHOLD
+        and trend <= loss
+    )
+    return trend is not None and trend > TREND_THRESHOLD and not settled
+
+
+def maintenance_warming(inputs: WarmFloorThermalInput) -> bool:
+    """Detect surplus warmth using the same BT evidence as phase prediction."""
+    return (
+        inputs.room_temperature > inputs.target_temperature + TEMPERATURE_NOISE + 1e-9
+        and maintenance_rising(inputs)
     )
 
 
@@ -198,6 +215,7 @@ def profile_for_intensity(
         max(MIN_PHASE_SECONDS, off_seconds),
         structural,
         strength,
+        band,
     )
 
 
@@ -237,6 +255,7 @@ class WarmFloorObservation:
     normal_heating: bool = False
     reported_heating: bool | None = None
     surplus_warming: bool = False
+    maintenance_needed: bool = True
 
 
 @dataclass(frozen=True)
@@ -312,6 +331,8 @@ def advance_warm_floor(
         else observation.off_seconds
     )
     duration = max(MIN_PHASE_SECONDS, duration)
+    if state.phase is WarmFloorPhase.OFF and not observation.maintenance_needed:
+        return WarmFloorDecision(state, False, None, "thermal_reserve")
     if observation.surplus_warming:
         if state.phase is WarmFloorPhase.OFF:
             # Keep the original OFF start: cooling can release this gate
