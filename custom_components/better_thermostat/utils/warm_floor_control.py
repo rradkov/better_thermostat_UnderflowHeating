@@ -242,12 +242,34 @@ def apply_warm_floor(
             thermal = replace(thermal, max_backoff=settings["warm_floor_max_backoff"])
             slow_slope = policy_decision.slow_slope
             if not normal:
+                response = None
+                if (
+                    balance is not None
+                    and balance["controller"] == "mpc_v2_calibration"
+                    and not host.learning_held
+                    and feedback is not None
+                    and snapshot.outdoor_temperature is not None
+                ):
+                    key = (
+                        build_mpc_group_key(host)
+                        if len(host.real_trvs) > 1
+                        else build_mpc_key(host, entity_id)
+                    )
+                    live = host.state_mgr.peek_mpc_v2_live(key)
+                    if live is not None and live.controller is not None:
+                        response = live.controller.thermal_response(
+                            room,
+                            snapshot.outdoor_temperature,
+                            already_heating=feedback,
+                            max_opening_fraction=trv.valve_max_opening / 100.0,
+                        )
                 prediction = predict_warm_floor(
                     thermal,
                     profile,
                     trv.warm_floor_state if generic else WarmFloorState(),
                     snapshot.now_monotonic,
                     reported_heating=feedback,
+                    response=response,
                 )
                 profile = prediction.profile
                 if prediction.advanced_start:

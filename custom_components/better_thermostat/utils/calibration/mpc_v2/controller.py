@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 
+from ....core.warm_floor import ThermalResponse
 from ...stored_values import stored_float
 from ..mpc_v2_internals.dob import DisturbanceObserver
 from ..mpc_v2_internals.governor import ScalarReferenceGovernor
@@ -445,6 +446,59 @@ class MpcV2Controller:
         self._next_mpc_t_s = t_s + self.params.qp.step_s
 
         return u, self._diagnostics()
+
+    def thermal_response(
+        self,
+        room_temperature: float,
+        outdoor_temperature: float,
+        *,
+        already_heating: bool = False,
+        max_opening_fraction: float = 1.0,
+    ) -> ThermalResponse | None:
+        """Forecast coast and heat with this controller's existing RC2 model.
+
+        This never steps the observer, optimiser, identifier or command history.
+        Translate the observer state to the accepted reading while preserving
+        its emitter-to-room gradient. A new heating input first traverses the
+        configured transport delay. The two-hour horizon bounds computation,
+        not the permissible duration of an actual heating phase.
+        """
+        if not self._initialised or not all(
+            math.isfinite(value)
+            for value in (
+                room_temperature,
+                outdoor_temperature,
+                *self.kalman.x_hat,
+                self.dob.D_hat_K_per_min,
+                max_opening_fraction,
+            )
+        ):
+            return None
+        coast = np.asarray(self.kalman.x_hat, dtype=float).copy()
+        coast += room_temperature - float(coast[0])
+        heating = coast.copy()
+        coast_samples = [room_temperature]
+        heat_samples = [room_temperature]
+        delay = 0.0 if already_heating else self.plant_fine.params.valve_command_delay_s
+        for minute in range(120):
+            start = minute * 60.0
+            waiting = min(60.0, max(0.0, delay - start))
+            coast = self.plant_fine.propagate(
+                coast, 0.0, outdoor_temperature, 60.0, self.dob.D_hat_K_per_min
+            )
+            heating = self.plant_fine.propagate(
+                heating, 0.0, outdoor_temperature, waiting, self.dob.D_hat_K_per_min
+            )
+            heating = self.plant_fine.propagate(
+                heating,
+                max_opening_fraction,
+                outdoor_temperature,
+                60.0 - waiting,
+                self.dob.D_hat_K_per_min,
+            )
+            coast_samples.append(float(coast[0]))
+            heat_samples.append(float(heating[0]))
+        return ThermalResponse(tuple(coast_samples), tuple(heat_samples))
 
     @property
     def paused(self) -> bool:

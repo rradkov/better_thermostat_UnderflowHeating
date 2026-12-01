@@ -28,6 +28,11 @@ from custom_components.better_thermostat.utils.calibration.mpc import (
     build_mpc_group_key,
     build_mpc_key,
 )
+from custom_components.better_thermostat.utils.calibration.mpc_v2 import (
+    MpcV2Controller,
+    MpcV2Params,
+    MpcV2State,
+)
 from custom_components.better_thermostat.utils.const import CalibrationMode
 from custom_components.better_thermostat.utils.entry_schema import parse_settings
 from custom_components.better_thermostat.utils.state_manager import StateManager
@@ -306,6 +311,42 @@ def test_mpc_v2_contributes_disturbance_and_usable_time_constant(hass, time_cons
     assert isinstance(thermal, dict)
     assert thermal["disturbance"] == 0.01
     assert thermal["insulation"] == (1 / 480.0 if time_constant == 480.0 else None)
+
+
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize("available", ["live", "missing", "empty", "held", "unknown"])
+def test_native_forecast_reuses_only_an_existing_eligible_bt_model(
+    hass, group, available
+):
+    host, trv, snapshot, desired = host_and_snapshot(hass)
+    host.state_mgr = StateManager(hass, "warm-floor-native")
+    host._unique_id = "warm-floor-native"
+    if group:
+        host.real_trvs["climate.second"] = make_trv("climate.second")
+    key = build_mpc_group_key(host) if group else build_mpc_key(host, trv.entity_id)
+    controller = MpcV2Controller(MpcV2Params())
+    controller.step(0, 23.4, 23, 5)
+    before = controller.export_snapshot()
+    if available != "missing":
+        host.state_mgr.set_mpc_v2_live(
+            key, MpcV2State(controller=None if available == "empty" else controller)
+        )
+    host.learning_held = available == "held"
+    if available == "unknown":
+        hass.states.async_set(trv.entity_id, "heat", {})
+    trv.calibration_balance = make_calibration_balance(
+        CalibrationMode.MPC_V2_CALIBRATION,
+        {"tau_room_min": 480.0, "D_hat_K_per_min": 0.0},
+    )
+    trv.warm_floor_state = WarmFloorState(WarmFloorPhase.OFF, 0)
+    snapshot = replace(snapshot, outdoor_temperature=5, temperature_slope=-0.01)
+    apply_warm_floor(host, trv.entity_id, snapshot, desired, 23, None)
+    forecast = trv.warm_floor_status["forecast"]
+    assert isinstance(forecast, dict)
+    assert (forecast["forecast_source"] == "bt_mpc_v2_coast") == (available == "live")
+    assert controller.export_snapshot() == before
+    if available == "missing":
+        assert host.state_mgr.peek_mpc_v2_live(key) is None
 
 
 @pytest.mark.parametrize(

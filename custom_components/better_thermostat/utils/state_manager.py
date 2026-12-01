@@ -1497,6 +1497,10 @@ class StateManager:
         self._state.mpc[key] = mpc
         self._dirty = True
 
+    def peek_mpc_v2_live(self, key: str) -> MpcV2State | None:
+        """Inspect an existing model without restoring or creating a controller."""
+        return self._mpc_v2_live.get(key)
+
     def get_mpc_v2_live(self, key: str, params: MpcV2Params) -> MpcV2State:
         """Return the live MPC v2 controller state, building it on first use.
 

@@ -6,6 +6,7 @@ import math
 from .warm_floor import (
     MIN_PHASE_SECONDS,
     TEMPERATURE_NOISE,
+    ThermalResponse,
     WarmFloorPhase,
     WarmFloorProfile,
     WarmFloorState,
@@ -30,6 +31,9 @@ class WarmFloorPrediction:
     timing_slope_kelvin_per_min: float | None = None
     timing_source: str | None = None
     maintenance_needed: bool = True
+    response_source: str = "bt_heating_power_allowance"
+    forecast_source: str = "bt_temperature_ema_1h"
+    heating_response_limited: bool = False
 
 
 def predict_warm_floor(
@@ -39,6 +43,7 @@ def predict_warm_floor(
     now_monotonic: float,
     *,
     reported_heating: bool | None = None,
+    response: ThermalResponse | None = None,
 ) -> WarmFloorPrediction:
     """Shorten OFF against its original start, respecting observed warming.
 
@@ -62,9 +67,29 @@ def predict_warm_floor(
             inputs.room_temperature + slope * 60.0,
             maintenance_needed=needed,
         )
-    slope = maintenance_trend(inputs)
+    # A sharp sensor step may exceed the trend projection's validity band.
+    # Reject that component, not the whole plan: the shared slow EMA and idle
+    # learner can still supply valid evidence. Do not feed forecasts back.
+    valid_inputs = replace(
+        inputs,
+        slope_kelvin_per_min=(
+            inputs.slope_kelvin_per_min
+            if inputs.slope_kelvin_per_min is not None
+            and math.isfinite(inputs.slope_kelvin_per_min)
+            and abs(inputs.slope_kelvin_per_min) <= 0.05
+            else None
+        ),
+        slow_slope_kelvin_per_min=(
+            inputs.slow_slope_kelvin_per_min
+            if inputs.slow_slope_kelvin_per_min is not None
+            and math.isfinite(inputs.slow_slope_kelvin_per_min)
+            and abs(inputs.slow_slope_kelvin_per_min) <= 0.05
+            else None
+        ),
+    )
+    slope = maintenance_trend(valid_inputs)
     source = "bt_temperature_trend"
-    cooling = maintenance_cooling(inputs)
+    cooling = maintenance_cooling(valid_inputs)
     if (
         phase.phase is WarmFloorPhase.OFF
         and reported_heating is False
@@ -96,6 +121,10 @@ def predict_warm_floor(
     )
     minutes = max(0.0, (predicted_room - inputs.target_temperature) / -slope)
     result = replace(result, minutes_to_target=minutes, response_lead_minutes=lead)
+    if response is not None:
+        return _predict_response(
+            inputs, result, phase, now_monotonic, response, lead, slope
+        )
     if phase.phase is not WarmFloorPhase.OFF or phase.started_monotonic is None:
         return result
     elapsed = max(0.0, now_monotonic - phase.started_monotonic)
@@ -126,4 +155,92 @@ def predict_warm_floor(
         profile=replace(profile, off_seconds=duration),
         advanced_start=duration < profile.off_seconds,
         maintenance_needed=needed if profile.reserve_kelvin > 0 else True,
+    )
+
+
+def _predict_response(
+    inputs: WarmFloorThermalInput,
+    result: WarmFloorPrediction,
+    phase: WarmFloorState,
+    now: float,
+    response: ThermalResponse,
+    fallback_lead: float,
+    slope: float,
+) -> WarmFloorPrediction:
+    """Schedule against BT's coast path and the heated path's temperature dip.
+
+    Forecasts are anchored at *now*. A timer alone cannot spend surplus heat;
+    the predicted dip must also exhaust the reserve. Measured cooling remains
+    a conservative deadline if the disturbance observer has not caught up.
+    """
+    profile = result.profile
+    step = response.step_seconds / 60.0
+    threshold = inputs.report_threshold_kelvin
+    uncertainty = (
+        threshold
+        if threshold is not None and math.isfinite(threshold) and 0 < threshold <= 1
+        else TEMPERATURE_NOISE
+    )
+    reserve = inputs.target_temperature + profile.reserve_kelvin + uncertainty
+    minimum_index = min(range(len(response.heating)), key=response.heating.__getitem__)
+    limited = minimum_index == len(response.heating) - 1
+    # A heated path still falling at the end of the horizon has not measured
+    # an arrest time. Lack of capacity must not become a fictitious two-hour
+    # delay and force an oversized pulse. Retain the shared gain allowance.
+    lead = fallback_lead if limited else minimum_index * step
+    response_source = "bt_heating_power_allowance" if limited else "bt_mpc_v2_plant"
+    # A stale positive disturbance must not turn a measured fall into an
+    # instantaneous response. Keep the existing shared gain-based allowance
+    # until the native coast path agrees with the observed direction.
+    if response.coast[1] >= response.coast[0]:
+        if lead < fallback_lead:
+            response_source = "bt_heating_power_allowance"
+        lead = max(lead, fallback_lead)
+    coast_crossing = next(
+        (
+            index * step
+            for index, value in enumerate(response.coast)
+            if value <= reserve
+        ),
+        math.inf,
+    )
+    target_crossing = next(
+        (
+            index * step
+            for index, value in enumerate(response.coast)
+            if value <= inputs.target_temperature
+        ),
+        None,
+    )
+    observed_crossing = max(0.0, (inputs.room_temperature - reserve) / -slope)
+    wait = max(0.0, min(coast_crossing, observed_crossing) - lead)
+    elapsed = (
+        max(0.0, now - phase.started_monotonic)
+        if phase.started_monotonic is not None
+        else 0.0
+    )
+    duration = max(MIN_PHASE_SECONDS, elapsed + wait * 60.0)
+    at_risk = (
+        min(response.heating) <= reserve
+        or inputs.room_temperature + slope * lead <= reserve
+    )
+    off = min(profile.off_seconds, duration)
+    on = max(
+        profile.on_seconds,
+        (elapsed if phase.phase is WarmFloorPhase.ON else 0.0) + lead * 60.0,
+    )
+    return replace(
+        result,
+        profile=replace(profile, on_seconds=on, off_seconds=off),
+        temperature_after_30_minutes=response.coast[30],
+        temperature_after_60_minutes=response.coast[60],
+        minutes_to_target=target_crossing or result.minutes_to_target,
+        response_lead_minutes=lead,
+        response_source=response_source,
+        forecast_source="bt_mpc_v2_coast",
+        heating_response_limited=limited,
+        advanced_start=phase.phase is WarmFloorPhase.OFF and off < profile.off_seconds,
+        maintenance_needed=(
+            phase.phase is WarmFloorPhase.ON or (elapsed >= duration and at_risk)
+        ),
     )

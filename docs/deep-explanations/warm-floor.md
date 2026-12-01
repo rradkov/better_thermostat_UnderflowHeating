@@ -195,17 +195,39 @@ has reached the raw reading within the existing noise allowance, and whose rate
 does not exceed that loss estimate, can be a settling filter tail. It does not
 veto a due cooling budget. A material new rise still suppresses maintenance.
 
-The planning lead remains 10 minutes when gain is unavailable. With valid gain,
-it is four minutes plus the estimated time to deliver 0.1°C, bounded to 4–30
-minutes. This is a planning allowance, not a learned actuator or floor delay.
+With an existing active MPC v2 model, known device feedback and an outdoor
+reading, timing reuses that controller's RC2 plant, observer state, disturbance
+estimate and configured transport delay. Read-only coast and heating rollouts
+estimate how far the room can fall before heating arrests the decline. A slow
+emitter therefore starts earlier and can remain ON longer; an ongoing ON is
+not stopped while that predicted response is still pending. These rollouts do
+not step or retrain BT, create another controller, or use its valve demand as
+the maintenance duty. No heat source or installation is assumed.
 
-The 30/60-minute temperatures remain conditional trend projections. They do
-not simulate the thermal effect of future heating pulses. The shared BT filter
-already advances between reports; prediction does not extrapolate report age a
-second time. Estimates do not replace actual room measurements.
+The two-hour rollout bounds planning work, not actual ON duration. Measured BT
+cooling remains a conservative deadline when the disturbance estimate lags a
+change in room conditions. If even the heated path keeps falling throughout
+the horizon, no arrest time has been identified: `heating_response_limited`
+reports this and timing uses the shared gain allowance instead of inventing a
+two-hour response delay. Real warming and upstream safety gates retain
+priority. Unavailable, paused or unknown-feedback models use the existing BT
+rate-based fallback: a 10-minute allowance without gain, otherwise four minutes
+plus the time to deliver 0.1°C, bounded to 4–30 minutes. This fallback allowance
+does not claim to measure an actuator delay.
+
+A short trend outside the ±0.05°C/min projection band no longer cancels the
+whole plan. Valid shared slow trends and learned idle loss remain usable.
+If no valid estimate remains, maintenance keeps its conservative fallback.
+
+`forecast_source: bt_mpc_v2_coast` identifies 30/60-minute model forecasts with
+heating kept OFF, including stored emitter heat. Otherwise these temperatures
+are conditional shared hourly-trend projections (`bt_temperature_ema_1h`). The
+shared BT filter already advances between reports; prediction does not age it
+a second time. Forecasts never replace observations or feed the learners.
 
 Per-circuit `forecast` separates estimated temperatures, minutes to target,
 planning lead and `advanced_start` from the actual room reading.
 `decision_reason: anticipating` identifies a shortened predictive pause.
-`timing_source` and `timing_slope_kelvin_per_min` identify the BT estimate used
-for the pause budget; hourly temperature projections remain separate diagnostics.
+`timing_source` and `timing_slope_kelvin_per_min` identify the BT rate used for
+the pause budget. `response_source` identifies native `bt_mpc_v2_plant` response
+timing or the explicit `bt_heating_power_allowance` fallback.

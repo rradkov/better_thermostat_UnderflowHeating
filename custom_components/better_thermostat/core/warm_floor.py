@@ -17,6 +17,19 @@ TEMPERATURE_NOISE = 0.05
 
 
 @dataclass(frozen=True)
+class ThermalResponse:
+    """Read-only BT plant rollouts, including the current emitter's stored heat.
+
+    Both paths start at the accepted room reading. Heating includes transport
+    delay; samples are predictions, never observations for the shared learners.
+    """
+
+    coast: tuple[float, ...]
+    heating: tuple[float, ...]
+    step_seconds: float = 60.0
+
+
+@dataclass(frozen=True)
 class WarmFloorThermalInput:
     """Available physical estimates; missing estimates remain absent."""
 
