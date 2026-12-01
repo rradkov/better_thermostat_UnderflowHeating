@@ -40,6 +40,12 @@ class WarmFloorPrediction:
     cycle_feasible: bool | None = None
     cycle_adjusted: bool = False
     cycle_source: str | None = None
+    emitter_temperature_estimate: float | None = None
+    cycle_emitter_margin_kelvin: float | None = None
+    emitter_maintenance_needed: bool | None = None
+    next_start_seconds: float | None = None
+    room_maintenance_ceiling: float | None = None
+    emitter_waiting_for_headroom: bool | None = None
 
 
 def predict_warm_floor(

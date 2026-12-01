@@ -679,6 +679,29 @@ def _record_mpc_v2_reid_sample(
     )
 
 
+def observed_binary_heating(self: BetterThermostat) -> tuple[bool, float | None]:
+    """Observe an entire binary group without inventing mixed-group weights."""
+    integrations = {
+        item["trv"]: item["integration"] for item in getattr(self, "all_trvs", ())
+    }
+    if not self.real_trvs or not all(
+        integrations.get(entity_id) == "generic_thermostat"
+        for entity_id in self.real_trvs
+    ):
+        return False, None
+    values = set()
+    for entity_id in self.real_trvs:
+        state = self.hass.states.get(entity_id)
+        action = state.attributes.get("hvac_action") if state is not None else None
+        if action == "heating":
+            values.add(1.0)
+        elif action in ("idle", "off"):
+            values.add(0.0)
+        else:
+            return True, None
+    return True, values.pop() if len(values) == 1 else None
+
+
 def _confirmed_valve_percent(trv_state: Trv | None) -> float | None:
     """Return the best known prior valve input for model feedback.
 
@@ -920,6 +943,7 @@ def _compute_mpc_v2_balance(
     # group takes the command of that one step. Outside a control cycle each
     # call is a step of its own.
     cycle = self.dispatched_control_cycle if is_multi_trv else None
+    binary_observed, observed_heat = observed_binary_heating(self)
     try:
         mpc_v2_state = state_mgr.get_mpc_v2_live(mpc_key, v2_params)
         if cycle is not None and mpc_v2_state.stepped_cycle is cycle:
@@ -938,7 +962,9 @@ def _compute_mpc_v2_balance(
                     outdoor_temperature=outdoor_temperature,
                     max_opening_percent=max_opening_percent,
                     applied_valve_percent=controller_applied_percent,
-                    learning_paused=self.learning_held,
+                    observed_heat_fraction=observed_heat,
+                    learning_paused=self.learning_held
+                    or (binary_observed and observed_heat is None),
                     room_temperature_from_trvs=(
                         self.kernel_state.control_mode.mode
                         == ControlMode.SENSOR_FALLBACK

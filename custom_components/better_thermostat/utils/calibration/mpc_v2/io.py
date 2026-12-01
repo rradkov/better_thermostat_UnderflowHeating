@@ -37,6 +37,9 @@ class MpcV2Input:
     room_temperature_from_trvs: bool = False
     bt_name: str | None = None
     entity_id: str | None = None
+    # Binary actuator feedback for the observer only, never the optimiser's
+    # command/rate-limit anchor. Unknown and mixed groups remain unknown.
+    observed_heat_fraction: float | None = None
 
 
 @dataclass

@@ -293,34 +293,58 @@ def apply_warm_floor(
                         if trv.warm_floor_state.started_monotonic is not None
                         else 0.0
                     )
+                    cycle_forecast = partial(
+                        live.controller.thermal_cycle,
+                        room_temperature=room,
+                        outdoor_temperature=snapshot.outdoor_temperature,
+                        starting_on=trv.warm_floor_state.phase is WarmFloorPhase.ON,
+                        elapsed_seconds=elapsed,
+                        response_seconds=7200.0,
+                        already_heating=feedback is True,
+                        max_opening_fraction=trv.valve_max_opening / 100.0,
+                    )
                     prediction = balance_warm_floor_cycle(
                         thermal,
                         prediction,
                         trv.warm_floor_state,
                         snapshot.now_monotonic,
-                        partial(
-                            live.controller.thermal_cycle,
-                            room_temperature=room,
-                            outdoor_temperature=snapshot.outdoor_temperature,
-                            starting_on=trv.warm_floor_state.phase is WarmFloorPhase.ON,
-                            elapsed_seconds=elapsed,
-                            response_seconds=7200.0,
-                            already_heating=feedback is True,
-                            max_opening_fraction=trv.valve_max_opening / 100.0,
-                        ),
+                        cycle_forecast,
+                        maintain_emitter=live.observed_heat_fraction is not None,
+                        response=response,
+                        deferred_forecast=cycle_forecast,
+                        room_ceiling=trv.warm_floor_policy_state.emitter_ceiling,
                     )
+                    if prediction.room_maintenance_ceiling is not None:
+                        trv.warm_floor_policy_state = replace(
+                            trv.warm_floor_policy_state,
+                            emitter_ceiling=prediction.room_maintenance_ceiling,
+                        )
                 profile = prediction.profile
                 if prediction.advanced_start:
                     policy_reason = "anticipating"
                 if prediction.cycle_adjusted:
                     policy_reason = "cycle_balancing"
+                if prediction.emitter_waiting_for_headroom:
+                    policy_reason = "emitter_headroom"
+                elif prediction.emitter_maintenance_needed:
+                    policy_reason = "emitter_warmth"
     decision = advance_warm_floor(
         WarmFloorObservation(
             snapshot.now_monotonic,
             room,
             snapshot.heat_target_temperature,
             profile.on_seconds,
-            profile.off_seconds,
+            max(
+                240.0,
+                snapshot.now_monotonic
+                - trv.warm_floor_state.started_monotonic
+                + prediction.next_start_seconds,
+            )
+            if prediction is not None
+            and prediction.next_start_seconds is not None
+            and trv.warm_floor_state.started_monotonic is not None
+            and trv.warm_floor_state.phase is WarmFloorPhase.OFF
+            else profile.off_seconds,
             blocked,
             hold,
             normal,

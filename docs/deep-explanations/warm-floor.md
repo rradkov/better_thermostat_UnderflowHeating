@@ -156,6 +156,44 @@ Without it, the existing temperature-noise allowance is used. Status reports
 
 ## Predictive timing
 
+Adaptive timed maintenance now also replenishes the existing BT model's
+emitter reserve, even above the room target. It uses the native estimated
+thermal mass and its coast/heating paths, rather than a second floor model or
+a fixed hourly pulse. The selected comfort reserve also supplies a small
+positive emitter-to-room margin. This is a modelled thermal reserve, not a
+measured floor-surface temperature or an absolute floor-temperature setpoint.
+
+A cold reserve can request a minimum legal pulse while the room still has
+headroom. If that pulse would overheat, the same native plant searches for a
+safe later start. The next-start delay is separate from the next cycle's OFF
+duration, so an already long OFF phase cannot keep moving the start merely
+because its original timer has expired. The room ceiling stays anchored to
+the policy episode and tightens near target; it does not ratchet upward with
+successive pulses. Target/preset changes, suspended control and normal heating
+reset that planning anchor, while BT's learned physics remains intact.
+
+Near target, a real negative BT trend raises the cycle's room reserve to at
+least the current reading. ON/OFF must then replenish the lost heat rather
+than repeatedly spending the last margin above target. The same cycle search
+can extend ON and shorten OFF; device limits and phase minimums still apply.
+
+BT's shared MPC v2 observer now accepts confirmed binary heating separately
+from the optimiser's command anchor. It follows the preceding observed
+interval, so an ON edge does not turn the preceding OFF interval into heating.
+Uniform confirmed groups supply 0 or 1; mixed or unknown groups do not acquire
+invented weights, and their native learning is held. This runtime observation
+is cleared on pauses/invalid data and re-observed after restart. Warm Floor
+uses emitter maintenance only when that physical-input observation is known.
+The observer, filters and parameter learners remain owned by BT.
+
+`emitter_temperature_estimate` and `cycle_emitter_margin_kelvin` report the
+native mass estimate and predicted reserve. `emitter_maintenance_needed`,
+`emitter_waiting_for_headroom`, `next_start_seconds` and
+`room_maintenance_ceiling` distinguish warmth demand from an overheating hold.
+A room already warming, missing model information or insufficient headroom
+can still require a pause. Maintaining a modelled reserve does not guarantee
+a particular surface temperature without a floor sensor.
+
 Timed adaptive maintenance also checks the complete proposed cycle using the
 same live MPC v2 plant. The rollout covers the remaining current phase, ON,
 OFF, and the next heating response; both command edges retain the native

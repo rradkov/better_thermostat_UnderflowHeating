@@ -57,6 +57,7 @@ def compute_mpc_v2(
         state.created_ts = now
 
     if not inp.heating_allowed or inp.window_open:
+        state.observed_heat_fraction = None
         # The room moves on while the controller is off; the first reading
         # after the pause is fresh, not a step of the sensor.
         if state.controller is not None:
@@ -73,7 +74,9 @@ def compute_mpc_v2(
         inp.outdoor_temperature,
         inp.trv_temperature,
         inp.applied_valve_percent,
+        inp.observed_heat_fraction,
     ):
+        state.observed_heat_fraction = None
         _LOGGER.warning(
             "better_thermostat %s: MPC v2 (%s) non-finite input "
             "(current=%s target=%s outdoor=%s trv=%s) — holding last command",
@@ -143,6 +146,11 @@ def compute_mpc_v2(
     # fractional cap still admits.
     cap_percent = int(max(0.0, min(100.0, inp.max_opening_percent)))
 
+    observed = inp.observed_heat_fraction
+    if observed is not None:
+        observed = max(0.0, min(1.0, observed)) if math.isfinite(observed) else None
+    previous_observed = state.observed_heat_fraction
+    state.observed_heat_fraction = observed
     u, diag = state.controller.step(
         t_s=now,
         T_room=inp.room_temperature,
@@ -150,8 +158,12 @@ def compute_mpc_v2(
         T_outdoor=T_outdoor,
         T_rad=inp.trv_temperature,
         u_max=cap_percent / 100.0,
-        learning_paused=inp.learning_paused,
+        learning_paused=inp.learning_paused
+        or (observed is not None and previous_observed is None),
         room_reading_from_trvs=inp.room_temperature_from_trvs,
+        observed_u=(previous_observed if previous_observed is not None else observed)
+        if observed is not None
+        else None,
     )
 
     # Round half up. The built-in ``round`` is half to even, so it sends every

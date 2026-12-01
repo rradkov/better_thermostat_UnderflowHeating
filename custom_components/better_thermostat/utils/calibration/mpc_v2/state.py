@@ -46,6 +46,9 @@ class MpcV2State:
     # step produced, which every further TRV of the group takes in that cycle.
     stepped_cycle: object | None = None
     cycle_output: MpcV2Output | None = None
+    # Physical input over the preceding observation interval; not persisted
+    # because a restart must re-observe the actuator rather than replay it.
+    observed_heat_fraction: float | None = None
 
 
 def _plant_signature_of(params: MpcV2Params) -> PlantSignature:

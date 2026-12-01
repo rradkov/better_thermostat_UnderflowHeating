@@ -24,6 +24,8 @@ class ThermalCycle:
     maximum: float
     minimum_after_on: float
     end_temperature: float
+    emitter_temperature: float | None = None
+    emitter_minimum_margin: float | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,8 @@ class ThermalResponse:
     coast: tuple[float, ...]
     heating: tuple[float, ...]
     step_seconds: float = 60.0
+    heating_emitter: tuple[float, ...] | None = None
+    coast_emitter: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)

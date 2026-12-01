@@ -6,11 +6,14 @@ from dataclasses import replace
 from .warm_floor import (
     MIN_PHASE_SECONDS,
     TEMPERATURE_NOISE,
+    TREND_THRESHOLD,
     ThermalCycle,
+    ThermalResponse,
     WarmFloorPhase,
     WarmFloorState,
     WarmFloorThermalInput,
     maintenance_rising,
+    maintenance_trend,
     reporting_uncertainty,
 )
 from .warm_floor_prediction import WarmFloorPrediction
@@ -22,6 +25,11 @@ def balance_warm_floor_cycle(
     phase: WarmFloorState,
     now: float,
     forecast: Callable[[float, float], ThermalCycle],
+    *,
+    maintain_emitter: bool = False,
+    response: ThermalResponse | None = None,
+    deferred_forecast: Callable[[float, float, float], ThermalCycle] | None = None,
+    room_ceiling: float | None = None,
 ) -> WarmFloorPrediction:
     """Recover the reserve across ON, OFF and the next heating response.
 
@@ -38,20 +46,50 @@ def balance_warm_floor_cycle(
         return prediction
     profile = prediction.profile
     floor = inputs.target_temperature + profile.reserve_kelvin
+    trend = maintenance_trend(inputs)
+    near_cooling = (
+        trend is not None
+        and trend < -TREND_THRESHOLD
+        and inputs.room_temperature <= floor + reporting_uncertainty(inputs)
+    )
+    if near_cooling:
+        floor = max(floor, inputs.room_temperature)
+    emitter_reserve = profile.reserve_kelvin if maintain_emitter else None
     ceiling = max(inputs.room_temperature, floor) + max(
         TEMPERATURE_NOISE, reporting_uncertainty(inputs)
     )
+    if maintain_emitter and room_ceiling is not None:
+        ceiling = min(room_ceiling, ceiling) if near_cooling else room_ceiling
     on, off = profile.on_seconds, profile.off_seconds
     elapsed = (
         max(0.0, now - phase.started_monotonic)
         if phase.started_monotonic is not None
         else 0.0
     )
+    start_in = None
+    if (
+        maintain_emitter
+        and phase.phase is WarmFloorPhase.OFF
+        and deferred_forecast is not None
+    ):
+        start_in = _emitter_wait(response, profile.reserve_kelvin)
+        if near_cooling or prediction.maintenance_needed:
+            room_wait = max(0.0, off - elapsed)
+            start_in = min(start_in, room_wait) if start_in is not None else room_wait
+        if start_in is not None:
+            start_in = max(start_in, 0.0, MIN_PHASE_SECONDS - elapsed)
+            original_forecast = deferred_forecast
+            scheduled_wait = start_in
+
+            def scheduled_forecast(heating: float, pause: float) -> ThermalCycle:
+                return original_forecast(heating, pause, scheduled_wait)
+
+            forecast = scheduled_forecast
     initial = forecast(on, off)
     selected = initial
 
     def adequate(cycle: ThermalCycle) -> bool:
-        return cycle.minimum_after_on >= floor and cycle.maximum <= ceiling
+        return _recovers(cycle, floor, emitter_reserve) and cycle.maximum <= ceiling
 
     if not adequate(selected) or selected.minimum < inputs.target_temperature:
         off = MIN_PHASE_SECONDS
@@ -80,7 +118,7 @@ def balance_warm_floor_cycle(
                 on, selected = low, minimum_trial
             else:
                 on, selected = _extend_cycle(
-                    forecast, low, on, off, floor, ceiling, selected
+                    forecast, low, on, off, floor, ceiling, selected, emitter_reserve
                 )
     # Shortening OFF is inappropriate when stored emitter heat already exceeds
     # the comfort headroom. Restore the pause and try the minimum impulse; if
@@ -95,12 +133,34 @@ def balance_warm_floor_cycle(
         defer = selected.maximum > ceiling
         if not defer and not adequate(selected):
             on, selected = _extend_cycle(
-                forecast, on, on, off, floor, ceiling, selected
+                forecast, on, on, off, floor, ceiling, selected, emitter_reserve
             )
+    if (
+        defer
+        and maintain_emitter
+        and phase.phase is WarmFloorPhase.OFF
+        and deferred_forecast is not None
+        and (start_in is not None or prediction.maintenance_needed)
+    ):
+        scheduled = _safe_emitter_start(
+            deferred_forecast, on, floor, ceiling, emitter_reserve, start_in or 0.0
+        )
+        if scheduled is not None:
+            start_in, selected = scheduled
+            start_in = max(start_in, 0.0, MIN_PHASE_SECONDS - elapsed)
+            off = MIN_PHASE_SECONDS
+            selected = deferred_forecast(on, off, start_in)
+            defer = selected.maximum > ceiling
     shortened = off < profile.off_seconds
     needed = not defer and (
         prediction.maintenance_needed
-        or (shortened and phase.phase is WarmFloorPhase.OFF and elapsed >= off)
+        or (
+            shortened
+            and (not maintain_emitter or near_cooling)
+            and phase.phase is WarmFloorPhase.OFF
+            and elapsed >= off
+        )
+        or (maintain_emitter and start_in is not None)
     )
     return replace(
         prediction,
@@ -114,6 +174,12 @@ def balance_warm_floor_cycle(
         and selected.minimum >= inputs.target_temperature,
         cycle_adjusted=shortened or on != profile.on_seconds,
         cycle_source="bt_mpc_v2_cycle",
+        emitter_temperature_estimate=selected.emitter_temperature,
+        cycle_emitter_margin_kelvin=selected.emitter_minimum_margin,
+        emitter_maintenance_needed=(start_in is not None) if maintain_emitter else None,
+        next_start_seconds=start_in if not defer else None,
+        room_maintenance_ceiling=ceiling if maintain_emitter else None,
+        emitter_waiting_for_headroom=defer if maintain_emitter else None,
     )
 
 
@@ -125,22 +191,98 @@ def _extend_cycle(
     floor: float,
     ceiling: float,
     selected: ThermalCycle,
+    emitter_reserve: float | None = None,
 ) -> tuple[float, ThermalCycle]:
     """Bracket the least heat that replenishes the reserve without overshoot."""
     on = original_on
+    anchor = low
     for _ in range(12):
-        high = max(original_on, low + MIN_PHASE_SECONDS, low * 1.5)
+        high = max(original_on, low + MIN_PHASE_SECONDS, anchor + (low - anchor) * 1.5)
         trial = forecast(high, off)
-        if trial.maximum > ceiling or trial.minimum_after_on >= floor:
+        if trial.maximum > ceiling or _recovers(trial, floor, emitter_reserve):
             for _ in range(8):
                 middle = (low + high) / 2
                 candidate = forecast(middle, off)
-                if candidate.minimum_after_on >= floor:
+                if _recovers(candidate, floor, emitter_reserve):
                     high, trial = middle, candidate
                 else:
                     low = middle
-            if trial.minimum_after_on >= floor and trial.maximum <= ceiling:
+            if _recovers(trial, floor, emitter_reserve) and trial.maximum <= ceiling:
                 on, selected = high, trial
             break
         low = high
     return on, selected
+
+
+def _recovers(cycle: ThermalCycle, floor: float, emitter_reserve: float | None) -> bool:
+    """Use native room and emitter states; never estimate another thermal plant."""
+    return cycle.minimum_after_on >= floor and (
+        emitter_reserve is None
+        or cycle.emitter_minimum_margin is None
+        or cycle.emitter_minimum_margin >= emitter_reserve
+    )
+
+
+def _emitter_wait(response: ThermalResponse | None, reserve: float) -> float | None:
+    """Find when stored heat runs out and when a new native input takes effect."""
+    if (
+        response is None
+        or response.coast_emitter is None
+        or response.heating_emitter is None
+    ):
+        return None
+    coast = [
+        emitter - room
+        for emitter, room in zip(response.coast_emitter, response.coast, strict=True)
+    ]
+    heating = [
+        emitter - room
+        for emitter, room in zip(
+            response.heating_emitter, response.heating, strict=True
+        )
+    ]
+    crossing = next((i for i, gap in enumerate(coast) if gap <= reserve), None)
+    effect = next(
+        (
+            i
+            for i, (heated, idle) in enumerate(zip(heating, coast, strict=True))
+            if heated - idle >= TEMPERATURE_NOISE
+        ),
+        len(coast) - 1,
+    )
+    return (
+        max(0.0, (crossing - effect) * response.step_seconds)
+        if crossing is not None
+        else None
+    )
+
+
+def _safe_emitter_start(
+    forecast: Callable[[float, float, float], ThermalCycle],
+    on: float,
+    floor: float,
+    ceiling: float,
+    emitter_reserve: float | None,
+    earliest_seconds: float = 0.0,
+) -> tuple[float, ThermalCycle] | None:
+    """Delay a minimum pulse until BT predicts thermal headroom for it."""
+    for minutes in range(5, 121, 5):
+        wait = max(minutes * 60.0, earliest_seconds)
+        trial = forecast(on, MIN_PHASE_SECONDS, wait)
+        if (
+            trial.maximum <= ceiling
+            and _recovers(trial, floor, emitter_reserve)
+            and trial.minimum >= floor - (emitter_reserve or 0.0)
+        ):
+            low, high = max(earliest_seconds, wait - 300.0), wait
+            for _ in range(8):
+                middle = (low + high) / 2
+                candidate = forecast(on, MIN_PHASE_SECONDS, middle)
+                if candidate.maximum <= ceiling and _recovers(
+                    candidate, floor, emitter_reserve
+                ):
+                    high, trial = middle, candidate
+                else:
+                    low = middle
+            return high, trial
+    return None

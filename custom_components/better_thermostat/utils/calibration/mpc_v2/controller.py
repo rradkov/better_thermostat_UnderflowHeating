@@ -304,6 +304,7 @@ class MpcV2Controller:
         u_max: float = 1.0,
         learning_paused: bool = False,
         room_reading_from_trvs: bool = False,
+        observed_u: float | None = None,
     ) -> tuple[float, MpcV2Diagnostics]:
         """Run one control cycle. Returns (valve_fraction, diagnostics).
 
@@ -341,6 +342,9 @@ class MpcV2Controller:
             ``T_room`` is the TRVs' substitute for a failed room sensor. It
             counts as a fresh reading and teaches the reporting threshold
             nothing.
+        observed_u : float | None, optional
+            Reported binary heat input over the preceding interval. This feeds
+            only the observer; the optimiser retains its own command anchor.
 
         Between re-plans the cycle returns the command of the last plan. The
         applied input the caller confirms through :meth:`set_applied_u` feeds
@@ -387,7 +391,7 @@ class MpcV2Controller:
         band_K = self._report_band_for(T_room, learn, room_reading_from_trvs)
         x_hat = self.kalman.update(
             T_room,
-            self._last_u,
+            self._last_u if observed_u is None else observed_u,
             T_outdoor,
             dt_s=dt_s,
             band_K=band_K,
@@ -479,6 +483,8 @@ class MpcV2Controller:
         heating = coast.copy()
         coast_samples = [room_temperature]
         heat_samples = [room_temperature]
+        emitter_samples = [float(heating[1])]
+        coast_emitter_samples = [float(coast[1])]
         delay = 0.0 if already_heating else self.plant_fine.params.valve_command_delay_s
         for minute in range(120):
             start = minute * 60.0
@@ -498,12 +504,20 @@ class MpcV2Controller:
             )
             coast_samples.append(float(coast[0]))
             heat_samples.append(float(heating[0]))
-        return ThermalResponse(tuple(coast_samples), tuple(heat_samples))
+            emitter_samples.append(float(heating[1]))
+            coast_emitter_samples.append(float(coast[1]))
+        return ThermalResponse(
+            tuple(coast_samples),
+            tuple(heat_samples),
+            heating_emitter=tuple(emitter_samples),
+            coast_emitter=tuple(coast_emitter_samples),
+        )
 
     def thermal_cycle(
         self,
         on_seconds: float,
         off_seconds: float,
+        wait_seconds: float | None = None,
         *,
         room_temperature: float,
         outdoor_temperature: float,
@@ -523,6 +537,8 @@ class MpcV2Controller:
         state = np.asarray(self.kalman.x_hat, dtype=float).copy()
         state += room_temperature - float(state[0])
         wait = 0.0 if starting_on else max(0.0, off_seconds - elapsed_seconds)
+        if not starting_on and wait_seconds is not None:
+            wait = max(0.0, wait_seconds)
         on = max(0.0, on_seconds - elapsed_seconds) if starting_on else on_seconds
         end_on = wait + on
         end_off = end_on + off_seconds
@@ -560,6 +576,8 @@ class MpcV2Controller:
         )
         minimum = maximum = room_temperature
         after_on = math.inf
+        emitter_start = float(state[1])
+        emitter_margin = math.inf
         ending = room_temperature
         coasting = None
         for start, end in zip(points, points[1:], strict=False):
@@ -591,9 +609,12 @@ class MpcV2Controller:
                 maximum = max(maximum, float(coasting[0]))
             if end >= end_on:
                 after_on = min(after_on, room)
+                emitter_margin = min(emitter_margin, float(state[1]) - room)
             if end == end_off:
                 ending = room
-        return ThermalCycle(minimum, maximum, after_on, ending)
+        return ThermalCycle(
+            minimum, maximum, after_on, ending, emitter_start, emitter_margin
+        )
 
     @property
     def paused(self) -> bool:
