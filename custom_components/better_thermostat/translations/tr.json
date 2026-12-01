@@ -55,7 +55,7 @@
           "presets": "Bu termostat için kullanılabilir olmasını istediğiniz ön ayarları seçin.",
           "distribute_valve_by_trv_temperature": "Yalnızca MPC veya MPC v2 kalibrasyon modundaki iki veya daha fazla TRV için. Kapalı: her TRV aynı vana açıklığını alır. Açık: odadaki en sıcak TRV'den daha soğuk ölçen bir TRV, farkın her °C'si için %8 (her °F için %4,4) daha fazla açılır. TRV'lerin kendi ölçümleri karşılaştırılır; bu yüzden bir Sonoff TRVZB veya TRV-ZBT'de kendi sensörü seçili ve \"TRV'nin sensör seçimini koru\" seçeneği açık olmalıdır. Ofset üzerinden kalibre edilen bir TRV odanın vana açıklığını alır.",
           "underfloor_heating_enabled": "Isıtıcılarınızdan herhangi biri yerden ısıtma (UFH) devresiyse bunu açın. Bu, her ısıtıcı için bir 'Isıtma türü' seçeneğinin ve zemini ısıtma döngüleri arasında tamamen soğumaya bırakmak yerine düşük bir arka plan ısı seviyesinde tutan Sıcak Zemin modunun kilidini açar.",
-          "flow_temp_sensor": "Warm Floor ihtiyacını hesaplamak için isteğe bağlı su sıcaklığı. Isı kaynağını kontrol etmez ve MPC v2 modelini değiştirmez.",
+          "flow_temp_sensor": "Bu bölge için Warm Floor ve MPC v2 tarafından kullanılan isteğe bağlı besleme sıcaklığı.",
           "flow_temp_static_c": "Su sensörü yoksa kullanılacak isteğe bağlı °C değeri. Bu girdiyi kullanmamak için boş bırakın."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "İsteğe bağlı. Termostatlarla birlikte bu odayı soğutan bir klima veya başka bir iklim varlığı.",
           "distribute_valve_by_trv_temperature": "Yalnızca MPC veya MPC v2 kalibrasyon modundaki iki veya daha fazla TRV için. Kapalı: her TRV aynı vana açıklığını alır. Açık: odadaki en sıcak TRV'den daha soğuk ölçen bir TRV, farkın her °C'si için %8 (her °F için %4,4) daha fazla açılır. TRV'lerin kendi ölçümleri karşılaştırılır; bu yüzden bir Sonoff TRVZB veya TRV-ZBT'de kendi sensörü seçili ve \"TRV'nin sensör seçimini koru\" seçeneği açık olmalıdır. Ofset üzerinden kalibre edilen bir TRV odanın vana açıklığını alır.",
           "underfloor_heating_enabled": "Isıtıcılarınızdan herhangi biri yerden ısıtma (UFH) devresiyse bunu açın. Bu, her ısıtıcı için bir 'Isıtma türü' seçeneğinin ve zemini ısıtma döngüleri arasında tamamen soğumaya bırakmak yerine düşük bir arka plan ısı seviyesinde tutan Sıcak Zemin modunun kilidini açar.",
-          "flow_temp_sensor": "Warm Floor ihtiyacını hesaplamak için isteğe bağlı su sıcaklığı. Isı kaynağını kontrol etmez ve MPC v2 modelini değiştirmez.",
+          "flow_temp_sensor": "Bu bölge için Warm Floor ve MPC v2 tarafından kullanılan isteğe bağlı besleme sıcaklığı.",
           "flow_temp_static_c": "Su sensörü yoksa kullanılacak isteğe bağlı °C değeri. Bu girdiyi kullanmamak için boş bırakın."
         }
       },

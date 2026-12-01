@@ -10,8 +10,8 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Final
 
-# Flow temperature the plant prior assumes, in °C: a boiler running a fixed
-# heating curve.
+# Last-resort prior when neither a configured sensor nor a manual supply
+# temperature is available. The installation's heat source is unspecified.
 DEFAULT_FLOW_TEMPERATURE: Final = 65.0
 
 

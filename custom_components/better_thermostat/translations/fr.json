@@ -55,7 +55,7 @@
           "presets": "Sélectionnez les préréglages qui doivent être disponibles pour ce thermostat.",
           "distribute_valve_by_trv_temperature": "Uniquement pour deux TRV ou plus avec le mode de calibration MPC ou MPC v2. Désactivé : chaque TRV reçoit la même ouverture de vanne. Activé : un TRV qui mesure plus froid que le TRV le plus chaud de la pièce s'ouvre davantage, de 8 % par °C (4,4 % par °F) d'écart. Les mesures propres des TRV sont comparées ; un Sonoff TRVZB ou TRV-ZBT doit donc avoir son propre capteur sélectionné et l'option « Conserver la sélection du capteur du TRV » activée. Un TRV calibré par son décalage reçoit l'ouverture de vanne de la pièce.",
           "underfloor_heating_enabled": "Activez cette option si l'un de vos radiateurs est une boucle de chauffage au sol. Cela déverrouille une option 'Type de chauffage' par appareil ainsi que le mode Plancher Chaud, qui maintient un faible niveau de chaleur de fond dans le sol au lieu de le laisser refroidir complètement entre les cycles de chauffe.",
-          "flow_temp_sensor": "Température d’eau facultative pour estimer la demande Warm Floor. Ne commande pas la source de chaleur et ne modifie pas le modèle MPC v2.",
+          "flow_temp_sensor": "Température de départ facultative pour cette zone, utilisée par Warm Floor et MPC v2.",
           "flow_temp_static_c": "Valeur de secours facultative en °C si le capteur d’eau est absent. Laisser vide pour ignorer cette entrée."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "Facultatif. Un climatiseur ou une autre entité climatique qui refroidit cette pièce en plus des thermostats.",
           "distribute_valve_by_trv_temperature": "Uniquement pour deux TRV ou plus avec le mode de calibration MPC ou MPC v2. Désactivé : chaque TRV reçoit la même ouverture de vanne. Activé : un TRV qui mesure plus froid que le TRV le plus chaud de la pièce s'ouvre davantage, de 8 % par °C (4,4 % par °F) d'écart. Les mesures propres des TRV sont comparées ; un Sonoff TRVZB ou TRV-ZBT doit donc avoir son propre capteur sélectionné et l'option « Conserver la sélection du capteur du TRV » activée. Un TRV calibré par son décalage reçoit l'ouverture de vanne de la pièce.",
           "underfloor_heating_enabled": "Activez cette option si l'un de vos radiateurs est une boucle de chauffage au sol. Cela déverrouille une option 'Type de chauffage' par appareil ainsi que le mode Plancher Chaud, qui maintient un faible niveau de chaleur de fond dans le sol au lieu de le laisser refroidir complètement entre les cycles de chauffe.",
-          "flow_temp_sensor": "Température d’eau facultative pour estimer la demande Warm Floor. Ne commande pas la source de chaleur et ne modifie pas le modèle MPC v2.",
+          "flow_temp_sensor": "Température de départ facultative pour cette zone, utilisée par Warm Floor et MPC v2.",
           "flow_temp_static_c": "Valeur de secours facultative en °C si le capteur d’eau est absent. Laisser vide pour ignorer cette entrée."
         }
       },

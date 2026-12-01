@@ -15,7 +15,7 @@ dataclasses; the readers there accept any ``Mapping[str, object]``.
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 StoredMpcState = TypedDict(  # noqa: UP013
     "StoredMpcState",
@@ -84,6 +84,7 @@ StoredMpcV2Reid = TypedDict(  # noqa: UP013
         "rmse_prior_K": float,
         "rmse_fit_K": float,
         "flow_temperature": float,
+        "flow_normalized": NotRequired[bool],
     },
 )
 

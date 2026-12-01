@@ -12,6 +12,7 @@ from enum import StrEnum
 import math
 
 MIN_PHASE_SECONDS = 240.0
+COMFORT_HEADROOM_KELVIN = 0.6
 TREND_THRESHOLD = 0.0005
 TEMPERATURE_NOISE = 0.05
 
@@ -293,6 +294,7 @@ class WarmFloorObservation:
     reported_heating: bool | None = None
     surplus_warming: bool = False
     maintenance_needed: bool = True
+    continuous_on: bool = False
 
 
 @dataclass(frozen=True)
@@ -370,6 +372,12 @@ def advance_warm_floor(
     duration = max(MIN_PHASE_SECONDS, duration)
     if state.phase is WarmFloorPhase.OFF and not observation.maintenance_needed:
         return WarmFloorDecision(state, False, None, "thermal_reserve")
+    if observation.continuous_on and not observation.surplus_warming:
+        # A horizon is a time to re-evaluate, not a reason to interrupt heat.
+        # OFF still has to finish its minimum legal pause before starting.
+        if state.phase is WarmFloorPhase.ON:
+            return WarmFloorDecision(state, True, None, "maintenance")
+        duration = MIN_PHASE_SECONDS
     if observation.surplus_warming:
         if state.phase is WarmFloorPhase.OFF:
             # Keep the original OFF start: cooling can release this gate

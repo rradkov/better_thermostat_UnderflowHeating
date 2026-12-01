@@ -55,7 +55,7 @@
           "presets": "Wähle die Presets aus, die für dieses Thermostat verfügbar sein sollen.",
           "distribute_valve_by_trv_temperature": "Nur für zwei oder mehr TRVs im Kalibriermodus MPC oder MPC v2. Aus: Jeder TRV erhält dieselbe Ventilöffnung. Ein: Ein TRV, der kälter misst als der wärmste TRV des Raums, öffnet weiter, um 8 % je °C (4,4 % je °F) Unterschied. Verglichen werden die eigenen Messwerte der TRVs, daher braucht ein Sonoff TRVZB oder TRV-ZBT seinen eigenen Sensor als Auswahl und die Option „Sensorauswahl des TRV beibehalten“. Ein über den Offset kalibrierter TRV erhält die Ventilöffnung des Raums.",
           "underfloor_heating_enabled": "Aktivieren Sie dies, wenn eines Ihrer Heizgeräte eine Fußbodenheizungsschleife ist. Dies schaltet eine Option 'Heizungstyp' pro Heizgerät sowie den Warmer-Boden-Modus frei, der ein niedriges Grundwärmeniveau im Boden hält, anstatt ihn zwischen Heizzyklen vollständig abkühlen zu lassen.",
-          "flow_temp_sensor": "Optionale Vorlauf-/Wassertemperatur für die Warm-Floor-Bedarfsberechnung. Steuert weder die Wärmequelle noch das MPC-v2-Modell.",
+          "flow_temp_sensor": "Optionale Vorlauftemperatur für diese Zone, die Warm Floor und MPC v2 verwenden.",
           "flow_temp_static_c": "Optionaler Ersatzwert in °C bei fehlendem Wassersensor. Leer lassen, um diesen Eingang wegzulassen."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "Optional. Eine Klimaanlage oder eine andere Klima-Entität, die diesen Raum zusätzlich zu den Thermostaten kühlt.",
           "distribute_valve_by_trv_temperature": "Nur für zwei oder mehr TRVs im Kalibriermodus MPC oder MPC v2. Aus: Jeder TRV erhält dieselbe Ventilöffnung. Ein: Ein TRV, der kälter misst als der wärmste TRV des Raums, öffnet weiter, um 8 % je °C (4,4 % je °F) Unterschied. Verglichen werden die eigenen Messwerte der TRVs, daher braucht ein Sonoff TRVZB oder TRV-ZBT seinen eigenen Sensor als Auswahl und die Option „Sensorauswahl des TRV beibehalten“. Ein über den Offset kalibrierter TRV erhält die Ventilöffnung des Raums.",
           "underfloor_heating_enabled": "Aktivieren Sie dies, wenn eines Ihrer Heizgeräte eine Fußbodenheizungsschleife ist. Dies schaltet eine Option 'Heizungstyp' pro Heizgerät sowie den Warmer-Boden-Modus frei, der ein niedriges Grundwärmeniveau im Boden hält, anstatt ihn zwischen Heizzyklen vollständig abkühlen zu lassen.",
-          "flow_temp_sensor": "Optionale Vorlauf-/Wassertemperatur für die Warm-Floor-Bedarfsberechnung. Steuert weder die Wärmequelle noch das MPC-v2-Modell.",
+          "flow_temp_sensor": "Optionale Vorlauftemperatur für diese Zone, die Warm Floor und MPC v2 verwenden.",
           "flow_temp_static_c": "Optionaler Ersatzwert in °C bei fehlendem Wassersensor. Leer lassen, um diesen Eingang wegzulassen."
         }
       },

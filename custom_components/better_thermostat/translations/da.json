@@ -55,7 +55,7 @@
           "presets": "Vælg de forudindstillinger, der skal være tilgængelige for denne termostat.",
           "distribute_valve_by_trv_temperature": "Kun for to eller flere TRV'er med kalibreringstilstanden MPC eller MPC v2. Fra: alle TRV'er får samme ventilåbning. Til: en TRV, der måler koldere end den varmeste TRV i rummet, åbner mere, med 8 % pr. °C (4,4 % pr. °F) forskel. TRV'ernes egne målinger sammenlignes, så en Sonoff TRVZB eller TRV-ZBT skal have sin egen sensor valgt og »Behold TRV'ens sensorvalg« slået til. En TRV, der kalibreres via sin offset, får rummets ventilåbning.",
           "underfloor_heating_enabled": "Slå dette til, hvis nogen af dine varmelegemer er gulvvarmeslynger. Dette låser en varmelegeme-indstilling for 'Varmetype' op samt Varm Gulv-tilstand, som holder et lavt baggrundsvarmeniveau i gulvet i stedet for at lade det køle helt af mellem varmecyklusser.",
-          "flow_temp_sensor": "Valgfri fremløbs-/vandtemperatur til Warm Floors behovsberegning. Den styrer ikke varmekilden og ændrer ikke MPC v2-modellen.",
+          "flow_temp_sensor": "Valgfri fremløbstemperatur for denne zone, som bruges af Warm Floor og MPC v2.",
           "flow_temp_static_c": "Valgfri reserveværdi i °C, når vandsensoren mangler. Tomt felt udelader dette input."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "Valgfri. Et klimaanlæg eller en anden klimaenhed, der køler rummet sammen med termostaterne.",
           "distribute_valve_by_trv_temperature": "Kun for to eller flere TRV'er med kalibreringstilstanden MPC eller MPC v2. Fra: alle TRV'er får samme ventilåbning. Til: en TRV, der måler koldere end den varmeste TRV i rummet, åbner mere, med 8 % pr. °C (4,4 % pr. °F) forskel. TRV'ernes egne målinger sammenlignes, så en Sonoff TRVZB eller TRV-ZBT skal have sin egen sensor valgt og »Behold TRV'ens sensorvalg« slået til. En TRV, der kalibreres via sin offset, får rummets ventilåbning.",
           "underfloor_heating_enabled": "Slå dette til, hvis nogen af dine varmelegemer er gulvvarmeslynger. Dette låser en varmelegeme-indstilling for 'Varmetype' op samt Varm Gulv-tilstand, som holder et lavt baggrundsvarmeniveau i gulvet i stedet for at lade det køle helt af mellem varmecyklusser.",
-          "flow_temp_sensor": "Valgfri fremløbs-/vandtemperatur til Warm Floors behovsberegning. Den styrer ikke varmekilden og ændrer ikke MPC v2-modellen.",
+          "flow_temp_sensor": "Valgfri fremløbstemperatur for denne zone, som bruges af Warm Floor og MPC v2.",
           "flow_temp_static_c": "Valgfri reserveværdi i °C, når vandsensoren mangler. Tomt felt udelader dette input."
         }
       },

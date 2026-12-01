@@ -1200,3 +1200,43 @@ def test_a_fit_finishing_while_learning_is_held_is_discarded(monkeypatch) -> Non
     assert bt.state_mgr.get_mpc_v2_reid(key) is None
     bt.schedule_save_state.assert_not_called()
     assert runtime.fit_inflight is False
+
+
+def test_zone_supply_updates_native_plant_without_rebuilding_controller(hass):
+    from custom_components.better_thermostat.calibration import _compute_mpc_v2_balance
+
+    bt = _make_bt()
+    bt.hass = hass
+    bt.warm_floor_water_temperature = 33.5
+    bt.warm_floor_water_sensor = "sensor.zone_supply"
+    _compute_mpc_v2_balance(bt, "climate.x")
+    live = next(iter(bt.state_mgr._mpc_v2_live.values()))
+    controller = live.controller
+    assert controller is not None
+    assert controller.plant_fine.params.T_water == 33.5
+
+    hass.states.async_set("sensor.zone_supply", "46", {"unit_of_measurement": "°C"})
+    _compute_mpc_v2_balance(bt, "climate.x")
+    assert live.controller is controller
+    assert controller.plant_coarse.params.T_water == 46
+
+
+def test_reid_uses_confirmed_binary_group_input_and_cuts_mixed_intervals(hass):
+    bt = _make_bt()
+    bt.hass = hass
+    bt.real_trvs["climate.y"] = _make_trv("climate.y", MpcV2PlantPreset.AUTO)
+    bt.dispatched_control_cycle = None
+    bt.distribute_valve_by_trv_temperature = False
+    bt.all_trvs = [
+        {"trv": entity_id, "integration": "generic_thermostat"}
+        for entity_id in bt.real_trvs
+    ]
+    for entity_id in bt.real_trvs:
+        hass.states.async_set(entity_id, "heat", {"hvac_action": "heating"})
+    _compute_mpc_v2_balance(bt, "climate.x")
+    runtime = next(iter(bt.state_mgr._mpc_v2_reid_live.values()))
+    assert runtime.buffer.samples[-1].u_frac == 1
+    assert runtime.buffer.samples[-1].T_trv is None
+    hass.states.async_set("climate.y", "heat", {"hvac_action": "idle"})
+    _compute_mpc_v2_balance(bt, "climate.y")
+    assert runtime.buffer.samples[-1].learning_paused

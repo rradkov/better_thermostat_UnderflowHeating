@@ -13,11 +13,12 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.climate.const import HVACAction
 
-from ..calibration import effective_room_temperature
+from ..calibration import effective_flow_temperature, effective_room_temperature
 from ..core.desired import TrvDesired
 from ..core.fsm.control_mode import ControlMode
 from ..core.snapshot import HvacMode, WorldSnapshot
 from ..core.warm_floor import (
+    COMFORT_HEADROOM_KELVIN,
     WarmFloorObservation,
     WarmFloorPhase,
     WarmFloorState,
@@ -35,7 +36,6 @@ from ..core.warm_floor_policy import (
 )
 from ..core.warm_floor_prediction import predict_warm_floor
 from .calibration.mpc import build_mpc_group_key, build_mpc_key
-from .helpers import convert_to_float_celsius
 from .underfloor import finite_number, normalize_warm_floor
 from .watcher import room_sensor_reading
 
@@ -161,19 +161,7 @@ def apply_warm_floor(
             time_constant = balance["debug"]["tau_room_min"]
             if math.isfinite(time_constant) and time_constant > 0:
                 insulation = 1.0 / time_constant
-    water = getattr(host, "warm_floor_water_temperature", None)
-    sensor = getattr(host, "warm_floor_water_sensor", None)
-    if sensor:
-        reported = host.hass.states.get(sensor)
-        if reported is not None:
-            live_water = convert_to_float_celsius(
-                reported.state,
-                host.device_name,
-                "warm_floor water",
-                unit_of_measurement=reported.attributes.get("unit_of_measurement"),
-            )
-            if live_water is not None:
-                water = live_water
+    water = effective_flow_temperature(host)
     thermal = WarmFloorThermalInput(
         room,
         snapshot.heat_target_temperature,
@@ -204,6 +192,9 @@ def apply_warm_floor(
     )
     ceiling = min(snapshot.heat_target_temperature + 5.0, trv.max_temp)
     blocked = blocked or room >= ceiling
+    # Comfort and device safety are separate bounds. A coarse sensor's
+    # reporting uncertainty must never enlarge the permitted comfort band.
+    comfort_limited = room >= snapshot.heat_target_temperature + COMFORT_HEADROOM_KELVIN
     policy = settings["warm_floor_level"]
     policy_reason = "fixed"
     slow_slope = thermal.slow_slope_kelvin_per_min
@@ -215,6 +206,7 @@ def apply_warm_floor(
             )
         if (
             blocked
+            or comfort_limited
             or hold
             or host.kernel_state.control_mode.mode != ControlMode.OPTIMAL
         ):
@@ -312,19 +304,23 @@ def apply_warm_floor(
                         maintain_emitter=live.observed_heat_fraction is not None,
                         response=response,
                         deferred_forecast=cycle_forecast,
-                        room_ceiling=trv.warm_floor_policy_state.emitter_ceiling,
+                        continuous_forecast=partial(
+                            cycle_forecast,
+                            elapsed + 7200.0
+                            if trv.warm_floor_state.phase is WarmFloorPhase.ON
+                            else 7200.0,
+                            0.0,
+                            max(0.0, 240.0 - elapsed),
+                        ),
                     )
-                    if prediction.room_maintenance_ceiling is not None:
-                        trv.warm_floor_policy_state = replace(
-                            trv.warm_floor_policy_state,
-                            emitter_ceiling=prediction.room_maintenance_ceiling,
-                        )
                 profile = prediction.profile
                 if prediction.advanced_start:
                     policy_reason = "anticipating"
                 if prediction.cycle_adjusted:
                     policy_reason = "cycle_balancing"
-                if prediction.emitter_waiting_for_headroom:
+                if prediction.continuous_on:
+                    policy_reason = "continuous_heating"
+                elif prediction.emitter_waiting_for_headroom:
                     policy_reason = "emitter_headroom"
                 elif prediction.emitter_maintenance_needed:
                     policy_reason = "emitter_warmth"
@@ -345,7 +341,7 @@ def apply_warm_floor(
             and trv.warm_floor_state.started_monotonic is not None
             and trv.warm_floor_state.phase is WarmFloorPhase.OFF
             else profile.off_seconds,
-            blocked,
+            blocked or (comfort_limited and not normal and not hold),
             hold,
             normal,
             feedback,
@@ -353,6 +349,7 @@ def apply_warm_floor(
             maintenance_needed=prediction.maintenance_needed
             if prediction is not None
             else True,
+            continuous_on=prediction.continuous_on if prediction is not None else False,
         ),
         trv.warm_floor_state,
     )
@@ -404,6 +401,10 @@ def apply_warm_floor(
                 snapshot.heat_target_temperature,
             )
         return temperature, calibration_offset
+    if comfort_limited:
+        trv.warm_floor_status["reason"] = "temperature_ceiling"
+        if not generic:
+            return temperature, calibration_offset
     sustaining = (
         snapshot.heat_target_temperature
         - settings["warm_floor_max_backoff"] * profile.structural_scale

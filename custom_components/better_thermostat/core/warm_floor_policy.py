@@ -45,7 +45,6 @@ class WarmFloorPolicyState:
     level: str | None = None
     maintenance_observed: bool = False
     retained_intensity: float | None = None
-    emitter_ceiling: float | None = None
 
 
 @dataclass(frozen=True)
@@ -132,7 +131,6 @@ def advance_warm_floor_policy(
     trend = maintenance_trend(inputs)
     policy = "level_2" if automatic else inputs.level
     if not eligible:
-        state = replace(state, emitter_ceiling=None)
         reason = "normal_heating"
     elif trend is not None and trend > TREND_THRESHOLD:
         policy = "level_1" if automatic else policy

@@ -246,7 +246,9 @@ class MpcV2Controller:
         # aliased. It is a flat dataclass, so a shallow ``replace`` fully
         # isolates it; the read-only plant/kalman/dob/governor params are
         # shared by reference.
-        mpc_params = replace(mpc_params, qp=replace(mpc_params.qp))
+        mpc_params = replace(
+            mpc_params, qp=replace(mpc_params.qp), plant=replace(mpc_params.plant)
+        )
         self.params = mpc_params
         # Plant-aware MPC step: faster envelopes ⇒ finer grid. One-shot at
         # construction so the QP workspace is built once.

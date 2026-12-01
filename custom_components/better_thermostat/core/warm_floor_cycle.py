@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from .warm_floor import (
+    COMFORT_HEADROOM_KELVIN,
     MIN_PHASE_SECONDS,
     TEMPERATURE_NOISE,
     TREND_THRESHOLD,
@@ -29,7 +30,7 @@ def balance_warm_floor_cycle(
     maintain_emitter: bool = False,
     response: ThermalResponse | None = None,
     deferred_forecast: Callable[[float, float, float], ThermalCycle] | None = None,
-    room_ceiling: float | None = None,
+    continuous_forecast: Callable[[], ThermalCycle] | None = None,
 ) -> WarmFloorPrediction:
     """Recover the reserve across ON, OFF and the next heating response.
 
@@ -55,24 +56,33 @@ def balance_warm_floor_cycle(
     if near_cooling:
         floor = max(floor, inputs.room_temperature)
     emitter_reserve = profile.reserve_kelvin if maintain_emitter else None
-    ceiling = max(inputs.room_temperature, floor) + max(
-        TEMPERATURE_NOISE, reporting_uncertainty(inputs)
-    )
-    if maintain_emitter and room_ceiling is not None:
-        ceiling = min(room_ceiling, ceiling) if near_cooling else room_ceiling
+    ceiling = inputs.target_temperature + COMFORT_HEADROOM_KELVIN
+    if inputs.room_temperature > ceiling:
+        return replace(
+            prediction,
+            maintenance_needed=False,
+            next_start_seconds=None,
+            emitter_waiting_for_headroom=True,
+            room_maintenance_ceiling=ceiling,
+        )
     on, off = profile.on_seconds, profile.off_seconds
     elapsed = (
         max(0.0, now - phase.started_monotonic)
         if phase.started_monotonic is not None
         else 0.0
     )
-    start_in = None
-    if (
-        maintain_emitter
-        and phase.phase is WarmFloorPhase.OFF
-        and deferred_forecast is not None
-    ):
-        start_in = _emitter_wait(response, profile.reserve_kelvin)
+    start_in = prediction.next_start_seconds
+    emitter_wait = None
+    if phase.phase is WarmFloorPhase.OFF and deferred_forecast is not None:
+        emitter_wait = (
+            _emitter_wait(response, profile.reserve_kelvin)
+            if maintain_emitter
+            else None
+        )
+        if emitter_wait is not None:
+            start_in = (
+                min(start_in, emitter_wait) if start_in is not None else emitter_wait
+            )
         if near_cooling or prediction.maintenance_needed:
             room_wait = max(0.0, off - elapsed)
             start_in = min(start_in, room_wait) if start_in is not None else room_wait
@@ -118,7 +128,14 @@ def balance_warm_floor_cycle(
                 on, selected = low, minimum_trial
             else:
                 on, selected = _extend_cycle(
-                    forecast, low, on, off, floor, ceiling, selected, emitter_reserve
+                    forecast,
+                    low,
+                    on,
+                    off,
+                    floor,
+                    ceiling,
+                    minimum_trial,
+                    emitter_reserve,
                 )
     # Shortening OFF is inappropriate when stored emitter heat already exceeds
     # the comfort headroom. Restore the pause and try the minimum impulse; if
@@ -151,16 +168,37 @@ def balance_warm_floor_cycle(
             off = MIN_PHASE_SECONDS
             selected = deferred_forecast(on, off, start_in)
             defer = selected.maximum > ceiling
+    continuous = False
+    if (
+        not defer
+        and selected.minimum_after_on < floor
+        and continuous_forecast is not None
+        and (prediction.maintenance_needed or start_in is not None or near_cooling)
+    ):
+        sustained = continuous_forecast()
+        if sustained.maximum <= ceiling:
+            continuous = True
+            selected = sustained
+            on, off = max(MIN_PHASE_SECONDS, elapsed + 7200.0), 0.0
+            start_in = max(0.0, MIN_PHASE_SECONDS - elapsed)
     shortened = off < profile.off_seconds
     needed = not defer and (
         prediction.maintenance_needed
+        or continuous
+        or (
+            phase.phase is WarmFloorPhase.OFF
+            and elapsed >= off
+            and trend is not None
+            and trend < -TREND_THRESHOLD
+            and adequate(selected)
+        )
         or (
             shortened
             and (not maintain_emitter or near_cooling)
             and phase.phase is WarmFloorPhase.OFF
             and elapsed >= off
         )
-        or (maintain_emitter and start_in is not None)
+        or start_in is not None
     )
     return replace(
         prediction,
@@ -176,10 +214,13 @@ def balance_warm_floor_cycle(
         cycle_source="bt_mpc_v2_cycle",
         emitter_temperature_estimate=selected.emitter_temperature,
         cycle_emitter_margin_kelvin=selected.emitter_minimum_margin,
-        emitter_maintenance_needed=(start_in is not None) if maintain_emitter else None,
+        emitter_maintenance_needed=(emitter_wait is not None)
+        if maintain_emitter
+        else None,
         next_start_seconds=start_in if not defer else None,
-        room_maintenance_ceiling=ceiling if maintain_emitter else None,
+        room_maintenance_ceiling=ceiling,
         emitter_waiting_for_headroom=defer if maintain_emitter else None,
+        continuous_on=continuous,
     )
 
 
@@ -194,23 +235,33 @@ def _extend_cycle(
     emitter_reserve: float | None = None,
 ) -> tuple[float, ThermalCycle]:
     """Bracket the least heat that replenishes the reserve without overshoot."""
-    on = original_on
+    on = low
     anchor = low
-    for _ in range(12):
-        high = max(original_on, low + MIN_PHASE_SECONDS, anchor + (low - anchor) * 1.5)
+    while True:
+        high = min(
+            anchor + 7200.0,
+            max(original_on, low + MIN_PHASE_SECONDS, anchor + (low - anchor) * 1.5),
+        )
         trial = forecast(high, off)
         if trial.maximum > ceiling or _recovers(trial, floor, emitter_reserve):
             for _ in range(8):
                 middle = (low + high) / 2
                 candidate = forecast(middle, off)
-                if _recovers(candidate, floor, emitter_reserve):
+                if candidate.maximum > ceiling or _recovers(
+                    candidate, floor, emitter_reserve
+                ):
                     high, trial = middle, candidate
                 else:
-                    low = middle
+                    low, on, selected = middle, middle, candidate
             if _recovers(trial, floor, emitter_reserve) and trial.maximum <= ceiling:
                 on, selected = high, trial
             break
         low = high
+        # A safe improvement must not be discarded just because the full
+        # reserve is unreachable. The caller can then choose sustained heat.
+        on, selected = high, trial
+        if high >= anchor + 7200.0:
+            break
     return on, selected
 
 

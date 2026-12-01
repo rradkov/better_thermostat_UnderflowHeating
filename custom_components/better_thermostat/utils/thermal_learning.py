@@ -327,7 +327,7 @@ class HeatingPowerTracker:
         delta_kelvin = end.temperature - start.temperature
         duration_minutes = (end.ts - start.ts).total_seconds() / 60.0
 
-        if duration_minutes >= _MIN_CYCLE_DURATION and delta_kelvin > 0:
+        if duration_minutes >= _MIN_CYCLE_DURATION and delta_kelvin != 0:
             weight_factor = compute_weight_factor(
                 heat_target_temperature, self.min_target, self.max_target
             )
@@ -339,10 +339,13 @@ class HeatingPowerTracker:
             if outdoor_temperature is not None:
                 delta_env = max(heat_target_temperature - outdoor_temperature, 0.1)
                 normalized_power = round(
-                    (delta_kelvin / duration_minutes) / delta_env, 5
+                    max(0.0, delta_kelvin / duration_minutes) / delta_env, 5
                 )
 
-            heating_rate = delta_kelvin / duration_minutes
+            # A completed ineffective cycle is evidence too. Keep this net
+            # warming estimate nonnegative; passive losses have their own
+            # existing learner and the RC2 identifier fits the physical gain.
+            heating_rate = max(0.0, delta_kelvin / duration_minutes)
 
             alpha = clamp(
                 _BASE_ALPHA * weight_factor * env_factor, _ALPHA_MIN, _ALPHA_MAX

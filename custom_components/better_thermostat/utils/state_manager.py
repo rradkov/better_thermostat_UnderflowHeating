@@ -139,6 +139,7 @@ class MpcV2ReidData:
     rmse_fit_kelvin: float = 0.0
     n_segments: int = 0
     flow_temperature: float = DEFAULT_FLOW_TEMPERATURE
+    flow_normalized: bool = False
 
 
 @dataclass
@@ -373,6 +374,7 @@ def write_mpc_v2_reid(data: MpcV2ReidData) -> StoredMpcV2Reid:
         "rmse_prior_K": data.rmse_prior_kelvin,
         "rmse_fit_K": data.rmse_fit_kelvin,
         "flow_temperature": data.flow_temperature,
+        "flow_normalized": data.flow_normalized,
     }
 
 
@@ -1020,6 +1022,9 @@ def deserialize_mpc_v2_reid(
             n_segments=read.required("n_segments", _stored_tally, held.n_segments),
             flow_temperature=read.required(
                 "flow_temperature", number, held.flow_temperature
+            ),
+            flow_normalized=read.required(
+                "flow_normalized", _stored_flag, held.flow_normalized
             ),
         )
     except _PoisonedStateError as error:

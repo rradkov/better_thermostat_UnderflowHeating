@@ -46,6 +46,7 @@ class WarmFloorPrediction:
     next_start_seconds: float | None = None
     room_maintenance_ceiling: float | None = None
     emitter_waiting_for_headroom: bool | None = None
+    continuous_on: bool = False
 
 
 def predict_warm_floor(
@@ -78,6 +79,15 @@ def predict_warm_floor(
             inputs.room_temperature + slope * 30.0,
             inputs.room_temperature + slope * 60.0,
             maintenance_needed=needed,
+        )
+    if response is not None:
+        # Keep the constant-OFF diagnostic tied to the native coast path
+        # even when the room trend does not justify advancing a start.
+        result = replace(
+            result,
+            temperature_after_30_minutes=response.coast[30],
+            temperature_after_60_minutes=response.coast[60],
+            forecast_source="bt_mpc_v2_coast",
         )
     # A sharp sensor step may exceed the trend projection's validity band.
     # Reject that component, not the whole plan: the shared slow EMA and idle
@@ -234,15 +244,19 @@ def _predict_response(
     return replace(
         result,
         profile=replace(profile, on_seconds=on, off_seconds=off),
-        temperature_after_30_minutes=response.coast[30],
-        temperature_after_60_minutes=response.coast[60],
-        minutes_to_target=target_crossing or result.minutes_to_target,
+        minutes_to_target=target_crossing
+        if target_crossing is not None
+        else result.minutes_to_target,
         response_lead_minutes=lead,
         response_source=response_source,
-        forecast_source="bt_mpc_v2_coast",
         heating_response_limited=limited,
         advanced_start=phase.phase is WarmFloorPhase.OFF and off < profile.off_seconds,
         maintenance_needed=(
-            phase.phase is WarmFloorPhase.ON or (elapsed >= duration and at_risk)
+            phase.phase is WarmFloorPhase.ON or (elapsed >= off and at_risk)
         ),
+        next_start_seconds=max(
+            0.0, MIN_PHASE_SECONDS - elapsed, min(wait * 60.0, off - elapsed)
+        )
+        if phase.phase is WarmFloorPhase.OFF and math.isfinite(coast_crossing)
+        else None,
     )

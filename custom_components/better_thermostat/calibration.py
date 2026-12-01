@@ -561,6 +561,34 @@ def _build_mpc_v2_reid_key(self: BetterThermostat) -> str:
 _REID_FLOW_TEMPERATURE_TOLERANCE_KELVIN: Final = 0.05
 
 
+def effective_flow_temperature(self: BetterThermostat) -> float | None:
+    """Resolve this thermostat's configured supply sensor, then manual fallback.
+
+    A buffer sensor represents the supply only when the user selected it for
+    this circuit. No room, floor or heat-source assumptions are made here.
+    """
+    value = getattr(self, "warm_floor_water_temperature", None)
+    sensor = getattr(self, "warm_floor_water_sensor", None)
+    if sensor:
+        state = self.hass.states.get(sensor)
+        if state is not None:
+            reading = convert_to_float_celsius(
+                state.state,
+                self.device_name,
+                "supply temperature",
+                unit_of_measurement=state.attributes.get("unit_of_measurement"),
+            )
+            if reading is not None and math.isfinite(reading) and 0 <= reading <= 100:
+                return reading
+    return (
+        value
+        if isinstance(value, (int, float))
+        and math.isfinite(value)
+        and 0 <= value <= 100
+        else None
+    )
+
+
 def _lookup_mpc_v2_reid(
     self: BetterThermostat, reid_key: str, mpc_key: str, flow_temperature: float
 ) -> MpcV2ReidData | None:
@@ -582,7 +610,8 @@ def _lookup_mpc_v2_reid(
 
     def fitted_under_this_flow(data: MpcV2ReidData) -> bool:
         return (
-            abs(data.flow_temperature - flow_temperature)
+            data.flow_normalized
+            or abs(data.flow_temperature - flow_temperature)
             < _REID_FLOW_TEMPERATURE_TOLERANCE_KELVIN
         )
 
@@ -611,6 +640,8 @@ def _record_mpc_v2_reid_sample(
     applied_valve_percent: float | None,
     trv_temperature: float | None,
     outdoor_temperature: float | None,
+    flow_temperature: float | None = None,
+    input_known: bool = True,
 ) -> None:
     """Append one observation to the re-identification buffer for a key.
 
@@ -638,7 +669,7 @@ def _record_mpc_v2_reid_sample(
     """
     state_mgr = self.state_mgr
     t_room = effective_room_temperature(self)
-    if self.learning_held:
+    if self.learning_held or not input_known:
         buffer = state_mgr.get_mpc_v2_reid_runtime(reid_key).buffer
         # One paused sample cuts the run; more would only push real samples
         # out of the bounded buffer during a long pause.
@@ -672,6 +703,7 @@ def _record_mpc_v2_reid_sample(
             T_trv=trv_temperature
             if isinstance(trv_temperature, (int, float))
             else None,
+            flow_temperature=flow_temperature,
             # The fit learns the room's physics, so a window counts as open
             # whether or not window detection acts on it.
             window_open=self.contact_sensed_open,
@@ -805,6 +837,9 @@ def _maybe_start_mpc_v2_reid_fit(
                     rmse_fit_kelvin=fit.rmse_fit_K,
                     n_segments=outcome.n_segments,
                     flow_temperature=prior.T_water,
+                    flow_normalized=all(
+                        sample.flow_temperature is not None for sample in samples
+                    ),
                 ),
             )
             schedule_save()
@@ -898,9 +933,17 @@ def _compute_mpc_v2_balance(
     # Plant-prior resolution: an explicit preset always wins; under AUTO a
     # validated offline re-identification result beats the heat-loss
     # heuristic, which remains the fallback until the first accepted fit.
+    flow_temperature = effective_flow_temperature(self)
     reid_key = _build_mpc_v2_reid_key(self)
     reid_result = (
-        _lookup_mpc_v2_reid(self, reid_key, mpc_key, DEFAULT_FLOW_TEMPERATURE)
+        _lookup_mpc_v2_reid(
+            self,
+            reid_key,
+            mpc_key,
+            flow_temperature
+            if flow_temperature is not None
+            else DEFAULT_FLOW_TEMPERATURE,
+        )
         if preset == MpcV2PlantPreset.AUTO
         else None
     )
@@ -915,6 +958,12 @@ def _compute_mpc_v2_balance(
             heat_loss_rate=self.heat_loss_rate,
             preset=preset,
         )
+    plant_prior = replace(
+        plant_prior,
+        T_water=flow_temperature
+        if flow_temperature is not None
+        else DEFAULT_FLOW_TEMPERATURE,
+    )
     v2_params = MpcV2Params(plant=plant_prior)
 
     outdoor_temperature = _get_current_outdoor_temperature(self)
@@ -987,13 +1036,20 @@ def _compute_mpc_v2_balance(
 
     state_mgr.set_mpc_v2_live(mpc_key, mpc_v2_state)
 
-    if preset == MpcV2PlantPreset.AUTO and not is_multi_trv:
+    if preset == MpcV2PlantPreset.AUTO and (not is_multi_trv or binary_observed):
         _record_mpc_v2_reid_sample(
             self,
             reid_key,
-            applied_valve_percent=confirmed_valve_percent,
-            trv_temperature=trv_state.current_temperature,
+            applied_valve_percent=observed_heat * 100.0
+            if binary_observed and observed_heat is not None
+            else None
+            if binary_observed
+            else confirmed_valve_percent,
+            # A binary thermostat's room sensor is not an emitter sensor.
+            trv_temperature=None if binary_observed else trv_state.current_temperature,
             outdoor_temperature=outdoor_temperature,
+            flow_temperature=flow_temperature,
+            input_known=not binary_observed or observed_heat is not None,
         )
         _maybe_start_mpc_v2_reid_fit(self, reid_key, v2_params)
 

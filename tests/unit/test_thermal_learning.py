@@ -247,10 +247,10 @@ class TestHeatingPowerTrackerFinalization:
             19.3, HVACAction.IDLE, _ts(1), heat_target_temperature=_TARGET
         )
         assert result.cycle_result is not None
-        assert t.heating_power == 0.05  # unchanged
+        assert t.heating_power == 0.05
 
-    def test_negative_temperature_diff_discarded(self):
-        """A cycle that ends below its start is discarded."""
+    def test_negative_temperature_diff_reduces_net_heating_estimate(self):
+        """A confirmed cycle with a net drop reduces the warming estimate."""
         t = HeatingPowerTracker(heating_power=0.05)
         t.update(21.0, HVACAction.HEATING, _NOW, heat_target_temperature=_TARGET)
         t.update(20.0, HVACAction.IDLE, _ts(5), heat_target_temperature=_TARGET)
@@ -259,7 +259,7 @@ class TestHeatingPowerTrackerFinalization:
         )
         # Finalize triggered but delta_kelvin <= 0
         assert result.cycle_result is not None
-        assert t.heating_power == 0.05  # unchanged
+        assert t.heating_power == pytest.approx(0.045)
 
     def test_ema_smoothing_correctness(self):
         """Verify the EMA formula is applied correctly."""

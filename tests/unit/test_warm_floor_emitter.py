@@ -43,7 +43,9 @@ from tests.unit.test_warm_floor_port import host_and_snapshot
 from tests.unit.test_warm_floor_proactive import model
 
 
-def plan(controller, *, room=24, target=22, now=14400, on=240, off=3600, level="auto"):
+def plan(
+    controller, *, room=22.4, target=22, now=14400, on=240, off=3600, level="auto"
+):
     inputs = WarmFloorThermalInput(
         room,
         target,
@@ -77,14 +79,14 @@ def plan(controller, *, room=24, target=22, now=14400, on=240, off=3600, level="
 
 @pytest.mark.parametrize("level", ["auto", "level_1", "level_2", "level_3"])
 def test_cold_emitter_above_room_target_gets_a_bounded_maintenance_start(level):
-    controller = model(room=24)
-    controller.dob.D_hat_K_per_min = 0.035
+    controller = model(room=22.4, water=35)
+    controller.dob.D_hat_K_per_min = 0.028
     result = plan(controller, level=level)
     assert result.emitter_maintenance_needed
     assert result.maintenance_needed
     assert result.next_start_seconds is not None
     assert result.cycle_peak_temperature is not None
-    assert result.cycle_peak_temperature <= 24.1
+    assert result.cycle_peak_temperature <= 22.6
     assert result.cycle_emitter_margin_kelvin is not None
     assert result.cycle_emitter_margin_kelvin >= 0.17
 
@@ -96,7 +98,7 @@ def test_hot_stored_mass_does_not_force_another_pulse_when_the_timer_expires():
 
 
 def test_extra_room_heat_holds_emitter_maintenance_without_an_unsafe_deadline():
-    controller = model(room=24)
+    controller = model(room=22.4)
     controller.dob.D_hat_K_per_min = 0.045
     result = plan(controller)
     assert result.emitter_waiting_for_headroom
@@ -132,7 +134,9 @@ def test_shell_publishes_emitter_plans_and_preserves_a_non_ratcheting_ceiling(
         23,
         None,
     )
-    assert trv.warm_floor_policy_state.emitter_ceiling is not None
+    forecast = trv.warm_floor_status["forecast"]
+    assert isinstance(forecast, dict)
+    assert forecast["room_maintenance_ceiling"] == pytest.approx(23.6)
     assert trv.warm_floor_status["decision_reason"] == reason
 
 
@@ -147,14 +151,14 @@ def test_invalid_observed_input_cannot_poison_or_replay_the_observer():
 
 
 @pytest.mark.parametrize(
-    "response", [None, ThermalResponse((24.0,) * 121, (24.0,) * 121)]
+    "response", [None, ThermalResponse((22.4,) * 121, (22.4,) * 121)]
 )
 def test_missing_emitter_predictions_do_not_invent_a_warmth_deadline(response):
     def forecast(on, off, wait=0):
-        return ThermalCycle(24.0, 24.01, 24.0, 24.0)
+        return ThermalCycle(22.4, 22.41, 22.4, 22.4)
 
     result = balance_warm_floor_cycle(
-        WarmFloorThermalInput(24, 22),
+        WarmFloorThermalInput(22.4, 22),
         WarmFloorPrediction(
             WarmFloorProfile(240, 3600, 1, 0.8, 0.17), maintenance_needed=False
         ),
@@ -253,8 +257,8 @@ def test_binary_groups_require_a_uniform_confirmed_input(hass, first, second, ex
 @pytest.mark.parametrize(
     "tau,delay,room,emitter,disturbance",
     [
-        (15, 0, 24, 24, 0.035),
-        (90, 900, 24, 24, 0.035),
+        (15, 0, 22.4, 22.4, 0.028),
+        (90, 900, 22.4, 22.4, 0.028),
         (15, 0, 22.3, 30, 0),
         (90, 900, 22.3, 30, 0),
     ],
@@ -272,7 +276,6 @@ def test_repeated_emitter_maintenance_above_goal_and_near_goal(
     starts = []
     temperatures = []
     margins = []
-    ceiling = None
     for minute in range(120):
         reading = round(float(physical[0]) * 10) / 10
         controller.kalman.x_hat = physical.copy()
@@ -316,9 +319,7 @@ def test_repeated_emitter_maintenance_above_goal_and_near_goal(
             maintain_emitter=True,
             response=response,
             deferred_forecast=forecast,
-            room_ceiling=ceiling,
         )
-        ceiling = prediction.room_maintenance_ceiling
         off = (
             max(240, elapsed + prediction.next_start_seconds)
             if state.phase is WarmFloorPhase.OFF
@@ -351,5 +352,105 @@ def test_repeated_emitter_maintenance_above_goal_and_near_goal(
         state = decision.state
     assert starts and all(value >= 22 for value in starts)
     assert min(temperatures) >= 21.9
-    assert max(temperatures) <= max(room, 22.5) + 0.3
+    assert max(temperatures) <= 22.65
     assert max(margins[60:]) > 0.17
+
+
+def test_expired_pause_starts_the_cycle_used_by_the_room_forecast():
+    phase = WarmFloorState(WarmFloorPhase.OFF, 0)
+    inputs = WarmFloorThermalInput(23.4, 23, slope_kelvin_per_min=-0.014)
+    prediction = WarmFloorPrediction(
+        WarmFloorProfile(456, 1139, 0.1, 0.95, 0.19), maintenance_needed=False
+    )
+    result = balance_warm_floor_cycle(
+        inputs,
+        prediction,
+        phase,
+        2100,
+        lambda on, off: ThermalCycle(23.37, 23.45, 23.37, 23.39),
+        maintain_emitter=True,
+    )
+    decision = advance_warm_floor(
+        WarmFloorObservation(
+            2100,
+            23.4,
+            23,
+            result.profile.on_seconds,
+            result.profile.off_seconds,
+            maintenance_needed=result.maintenance_needed,
+        ),
+        phase,
+    )
+    assert result.cycle_feasible and decision.maintenance_on
+
+
+@pytest.mark.parametrize("tau,delay", [(3, 0), (90, 900)])
+def test_capacity_shortfall_can_keep_heat_on_through_the_timer(tau, delay):
+    controller = model(tau=tau, delay=delay, room=22.2, water=25, gain=0.5)
+    phase = WarmFloorState(WarmFloorPhase.ON, 0)
+    forecast = partial(
+        controller.thermal_cycle,
+        room_temperature=22.2,
+        outdoor_temperature=5,
+        starting_on=True,
+        elapsed_seconds=1200,
+        response_seconds=7200,
+        already_heating=True,
+    )
+    result = balance_warm_floor_cycle(
+        WarmFloorThermalInput(22.2, 22, slope_kelvin_per_min=-0.01),
+        WarmFloorPrediction(WarmFloorProfile(900, 480, 1, 0.8, 0.17)),
+        phase,
+        1200,
+        forecast,
+        continuous_forecast=partial(forecast, 8400, 0),
+    )
+    assert result.continuous_on and not result.cycle_feasible
+    assert result.cycle_peak_temperature is not None
+    assert result.cycle_peak_temperature <= 22.6
+    observation = WarmFloorObservation(1200, 22.2, 22, 900, 0, continuous_on=True)
+    assert advance_warm_floor(observation, phase).maintenance_on
+    assert not advance_warm_floor(
+        replace(observation, blocked=True), phase
+    ).maintenance_on
+
+
+@pytest.mark.parametrize("generic", [True, False])
+def test_comfort_ceiling_stops_floor_maintenance_at_target_plus_point_six(
+    hass, generic
+):
+    host, trv, snapshot, desired = host_and_snapshot(hass, generic=generic)
+    snapshot = replace(snapshot, room_temperature=23.6)
+    trv.warm_floor_state = WarmFloorState(WarmFloorPhase.ON, 950.0)
+    temperature, _ = apply_warm_floor(
+        host, trv.entity_id, snapshot, desired, 23.0, None
+    )
+    assert trv.warm_floor_status["reason"] == "temperature_ceiling"
+    assert trv.warm_floor_state.phase is WarmFloorPhase.OFF
+    if generic:
+        assert temperature is not None and temperature < 23.0
+
+
+def test_continuous_heat_waits_for_a_committed_off_phase_to_finish():
+    phase = WarmFloorState(WarmFloorPhase.OFF, 0)
+    observation = WarmFloorObservation(239, 22.1, 22, 900, 0, continuous_on=True)
+    assert not advance_warm_floor(observation, phase).maintenance_on
+    assert advance_warm_floor(
+        replace(observation, now_monotonic=240), phase
+    ).maintenance_on
+
+
+def test_sustained_heat_that_would_overheat_keeps_the_safe_timed_plan():
+    state = WarmFloorState(WarmFloorPhase.ON, 0)
+    inputs = WarmFloorThermalInput(22.2, 22, slope_kelvin_per_min=-0.01)
+    result = balance_warm_floor_cycle(
+        inputs,
+        WarmFloorPrediction(WarmFloorProfile(900, 480, 1, 0.8, 0.17)),
+        state,
+        900,
+        lambda on, off: ThermalCycle(22.03, 22.2, 22.05, 22.05),
+        continuous_forecast=lambda: ThermalCycle(22.03, 23.0, 22.03, 23.0),
+    )
+    assert not result.continuous_on
+    assert result.profile.off_seconds >= 240
+    assert result.cycle_peak_temperature == pytest.approx(22.2)

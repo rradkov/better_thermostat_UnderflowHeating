@@ -119,6 +119,10 @@ def compute_mpc_v2(
         state.controller = MpcV2Controller(params)
         state.plant_signature = new_signature
 
+    # Supply is an input, not a learned plant coefficient. Both discretisations
+    # share the controller's parameter object; update without losing its state.
+    state.controller.params.plant.T_water = params.plant.T_water
+
     # A successful adapter write (or a device position echo) is the source of
     # truth for the preceding plant input.  In particular, do not assume that
     # the recommendation from the last call made it through a write budget.

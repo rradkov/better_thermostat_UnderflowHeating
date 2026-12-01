@@ -54,6 +54,7 @@ class ReidSample:
     # Recorded while learning was paused: like an open-contact sample it
     # never enters a fit and cuts the run it falls into.
     learning_paused: bool = False
+    flow_temperature: float | None = None
 
 
 @dataclass
@@ -80,7 +81,7 @@ class ReidBuffer:
         for value in (sample.t_s, sample.T_room, sample.u_frac):
             if not math.isfinite(value):
                 return False
-        for optional in (sample.T_outdoor, sample.T_trv):
+        for optional in (sample.T_outdoor, sample.T_trv, sample.flow_temperature):
             if optional is not None and not math.isfinite(optional):
                 return False
         if self.samples and sample.t_s - self.samples[-1].t_s < self.min_spacing_s:
@@ -195,7 +196,7 @@ def extract_segments(samples: list[ReidSample], config: ReidConfig) -> list[Segm
             run[-1].t_s - run[0].t_s >= config.min_duration_s
         ):
             delta = run[-1].T_room - run[0].T_room
-            if run_class == "heating" and delta >= config.min_heatup_rise_K:
+            if run_class == "heating" and abs(delta) >= config.min_heatup_rise_K:
                 segments.append(Segment(kind="heatup", samples=list(run)))
             elif run_class == "idle" and -delta >= config.min_cooldown_drop_K:
                 outdoor = [s.T_outdoor for s in run if s.T_outdoor is not None]
@@ -242,7 +243,17 @@ def _simulate_room(
         T_outdoor = prev.T_outdoor if prev.T_outdoor is not None else T_room
         for _ in range(n_sub):
             dT_rad = (
-                params.gain_heater * u * (params.T_water - T_rad) - (T_rad - T_room)
+                params.gain_heater
+                * u
+                * (
+                    (
+                        prev.flow_temperature
+                        if prev.flow_temperature is not None
+                        else params.T_water
+                    )
+                    - T_rad
+                )
+                - (T_rad - T_room)
             ) / params.tau_rad_min
             dT_room = (
                 params.coupling_rad_room * (T_rad - T_room) - (T_room - T_outdoor)

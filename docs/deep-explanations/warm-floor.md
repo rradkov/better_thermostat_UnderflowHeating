@@ -33,7 +33,9 @@ insulation and solar contribution are used when present. MPC v2 contributes its
 disturbance and room time-constant estimates. Its virtual radiator temperature
 is not a measured floor temperature. Optional flow/water temperature and a
 static fallback support the Warm Floor demand estimate; they do not set water
-temperature or change upstream MPC v2's plant model.
+temperature. BT also uses this input in the native MPC v2 plant. Choose the
+sensor for the zone's actual supply, or omit the sensor and set a manual
+value when the zone runs at a different temperature from a shared buffer.
 
 Each circuit has its own phase start. New sensor reports recalculate the current
 deadline using elapsed time, without restarting the timer. Valid sparse readings
@@ -167,10 +169,9 @@ A cold reserve can request a minimum legal pulse while the room still has
 headroom. If that pulse would overheat, the same native plant searches for a
 safe later start. The next-start delay is separate from the next cycle's OFF
 duration, so an already long OFF phase cannot keep moving the start merely
-because its original timer has expired. The room ceiling stays anchored to
-the policy episode and tightens near target; it does not ratchet upward with
-successive pulses. Target/preset changes, suspended control and normal heating
-reset that planning anchor, while BT's learned physics remains intact.
+because its original timer has expired. The current start deadline is used
+for both planning and execution. Warm Floor keeps its forecast and measured
+room limit at the target plus 0.6°C.
 
 Near target, a real negative BT trend raises the cycle's room reserve to at
 least the current reading. ON/OFF must then replenish the lost heat rather
@@ -201,11 +202,16 @@ transport delay. Forecasting does not advance the observer or its learners.
 
 If the cycle would spend the comfort reserve, the planner first shortens OFF
 within the four-minute minimum, then searches for an adequate ON. It can also
-shorten an oversized impulse. The predicted peak must stay within the current
-temperature headroom or the comfort reserve, with BT's temperature-noise
-allowance. This is a planning check, not a replacement for device safety limits.
-There is no twelve-minute ON ceiling. Search iterations bound computational
-work; a failed trial never becomes a claimed adequate cycle.
+shorten an oversized impulse. The projected peak, including residual heat,
+must fit within the comfort limit. If a necessary pause would prevent
+recovery, the native forecast can select sustained ON. Its horizon determines
+when to re-evaluate and does not create an OFF command. Once a circuit is OFF,
+its minimum pause still applies. An insufficient forecast remains visible.
+
+The existing BT identifier also learns from confirmed single and uniform
+binary group inputs. It uses the zone's recorded supply temperature in each
+training interval where available, and validates a candidate on a separate
+measured segment before adoption.
 
 `cycle_min_temperature` includes the whole horizon, while
 `cycle_end_temperature` is the temperature at the end of the planned OFF.

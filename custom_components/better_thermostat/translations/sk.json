@@ -55,7 +55,7 @@
           "presets": "Vyberte predvoľby, ktoré chcete mať k dispozícii pre tento termostat.",
           "distribute_valve_by_trv_temperature": "Len pre dva alebo viac TRV v režime kalibrácie MPC alebo MPC v2. Vypnuté: každý TRV dostane rovnaké otvorenie ventilu. Zapnuté: TRV, ktorý nameria nižšiu teplotu ako najteplejší TRV v miestnosti, sa otvorí viac, o 8 % na každý °C (4,4 % na °F) rozdielu. Porovnávajú sa vlastné merania TRV, preto Sonoff TRVZB alebo TRV-ZBT musí mať zvolený vlastný snímač a zapnutú možnosť „Zachovať výber snímača TRV“. TRV kalibrovaný cez offset dostane otvorenie ventilu miestnosti.",
           "underfloor_heating_enabled": "Zapnite túto možnosť, ak je niektorý z vašich ohrievačov slúčkou podlahového vykurovania (UFH). Týmto sa odomkne možnosť 'Typ vykurovania' pre každý ohrievač a režim Teplá Podlaha, ktorý udržiava nízku úroveň základného tepla v podlahe namiesto toho, aby ju nechal medzi cyklami vykurovania úplne vychladnúť.",
-          "flow_temp_sensor": "Voliteľná teplota vody pre odhad potreby Warm Floor. Neriadi zdroj tepla ani nemení model MPC v2.",
+          "flow_temp_sensor": "Voliteľná teplota prívodu pre túto zónu, ktorú používajú Warm Floor a MPC v2.",
           "flow_temp_static_c": "Voliteľná náhradná hodnota v °C pri nedostupnom snímači vody. Prázdne pole tento vstup vynechá."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "Voliteľné. Klimatizácia alebo iná klimatizačná entita, ktorá chladí túto miestnosť spolu s termostatmi.",
           "distribute_valve_by_trv_temperature": "Len pre dva alebo viac TRV v režime kalibrácie MPC alebo MPC v2. Vypnuté: každý TRV dostane rovnaké otvorenie ventilu. Zapnuté: TRV, ktorý nameria nižšiu teplotu ako najteplejší TRV v miestnosti, sa otvorí viac, o 8 % na každý °C (4,4 % na °F) rozdielu. Porovnávajú sa vlastné merania TRV, preto Sonoff TRVZB alebo TRV-ZBT musí mať zvolený vlastný snímač a zapnutú možnosť „Zachovať výber snímača TRV“. TRV kalibrovaný cez offset dostane otvorenie ventilu miestnosti.",
           "underfloor_heating_enabled": "Zapnite túto možnosť, ak je niektorý z vašich ohrievačov slúčkou podlahového vykurovania (UFH). Týmto sa odomkne možnosť 'Typ vykurovania' pre každý ohrievač a režim Teplá Podlaha, ktorý udržiava nízku úroveň základného tepla v podlahe namiesto toho, aby ju nechal medzi cyklami vykurovania úplne vychladnúť.",
-          "flow_temp_sensor": "Voliteľná teplota vody pre odhad potreby Warm Floor. Neriadi zdroj tepla ani nemení model MPC v2.",
+          "flow_temp_sensor": "Voliteľná teplota prívodu pre túto zónu, ktorú používajú Warm Floor a MPC v2.",
           "flow_temp_static_c": "Voliteľná náhradná hodnota v °C pri nedostupnom snímači vody. Prázdne pole tento vstup vynechá."
         }
       },

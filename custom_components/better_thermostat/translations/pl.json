@@ -55,7 +55,7 @@
           "presets": "Wybierz ustawienia predefiniowane, które mają być dostępne dla tego termostatu.",
           "distribute_valve_by_trv_temperature": "Tylko dla dwóch lub więcej TRV w trybie kalibracji MPC lub MPC v2. Wyłączone: każdy TRV otrzymuje to samo otwarcie zaworu. Włączone: TRV, który mierzy niższą temperaturę niż najcieplejszy TRV w pomieszczeniu, otwiera się bardziej, o 8 % na każdy °C (4,4 % na °F) różnicy. Porównywane są własne odczyty TRV, dlatego Sonoff TRVZB lub TRV-ZBT musi mieć wybrany własny czujnik i włączoną opcję „Zachowaj wybór czujnika TRV”. TRV kalibrowany przez offset otrzymuje otwarcie zaworu pomieszczenia.",
           "underfloor_heating_enabled": "Włącz tę opcję, jeśli którekolwiek z Twoich grzejników to pętla ogrzewania podłogowego (UFH). Odblokowuje to opcję 'Typ ogrzewania' dla każdego grzejnika oraz tryb Ciepłej Podłogi, który utrzymuje niski poziom ciepła w tle w podłodze zamiast pozwalać jej całkowicie ostygnąć między cyklami grzania.",
-          "flow_temp_sensor": "Opcjonalna temperatura wody do obliczania zapotrzebowania Warm Floor. Nie steruje źródłem ciepła ani nie zmienia modelu MPC v2.",
+          "flow_temp_sensor": "Opcjonalna temperatura zasilania tej strefy, używana przez Warm Floor i MPC v2.",
           "flow_temp_static_c": "Opcjonalna wartość zastępcza w °C przy braku czujnika wody. Puste pole pomija ten sygnał."
         }
       },
@@ -175,7 +175,7 @@
           "cooler": "Opcjonalne. Klimatyzator lub inna encja klimatu, która chłodzi to pomieszczenie razem z termostatami.",
           "distribute_valve_by_trv_temperature": "Tylko dla dwóch lub więcej TRV w trybie kalibracji MPC lub MPC v2. Wyłączone: każdy TRV otrzymuje to samo otwarcie zaworu. Włączone: TRV, który mierzy niższą temperaturę niż najcieplejszy TRV w pomieszczeniu, otwiera się bardziej, o 8 % na każdy °C (4,4 % na °F) różnicy. Porównywane są własne odczyty TRV, dlatego Sonoff TRVZB lub TRV-ZBT musi mieć wybrany własny czujnik i włączoną opcję „Zachowaj wybór czujnika TRV”. TRV kalibrowany przez offset otrzymuje otwarcie zaworu pomieszczenia.",
           "underfloor_heating_enabled": "Włącz tę opcję, jeśli którekolwiek z Twoich grzejników to pętla ogrzewania podłogowego (UFH). Odblokowuje to opcję 'Typ ogrzewania' dla każdego grzejnika oraz tryb Ciepłej Podłogi, który utrzymuje niski poziom ciepła w tle w podłodze zamiast pozwalać jej całkowicie ostygnąć między cyklami grzania.",
-          "flow_temp_sensor": "Opcjonalna temperatura wody do obliczania zapotrzebowania Warm Floor. Nie steruje źródłem ciepła ani nie zmienia modelu MPC v2.",
+          "flow_temp_sensor": "Opcjonalna temperatura zasilania tej strefy, używana przez Warm Floor i MPC v2.",
           "flow_temp_static_c": "Opcjonalna wartość zastępcza w °C przy braku czujnika wody. Puste pole pomija ten sygnał."
         }
       },
