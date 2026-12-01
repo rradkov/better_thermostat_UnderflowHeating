@@ -161,7 +161,8 @@
       "n_segments": 9,
       "rmse_prior_K": 0.31,
       "rmse_fit_K": 0.12,
-      "flow_temperature": 40.0
+      "flow_temperature": 40.0,
+      "flow_normalized": false
     },
     "bt:defaults": {
       "tau_room_min": 0.0,
@@ -170,7 +171,8 @@
       "n_segments": 0,
       "rmse_prior_K": 0.0,
       "rmse_fit_K": 0.0,
-      "flow_temperature": 65.0
+      "flow_temperature": 65.0,
+      "flow_normalized": false
     }
   },
   "pid": {

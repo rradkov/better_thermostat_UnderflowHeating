@@ -229,6 +229,7 @@ def test_out_of_band_stored_prior_never_reaches_the_controller() -> None:
             "rmse_prior_K": 0.5,
             "rmse_fit_K": 0.3,
             "flow_temperature": 65.0,
+            "flow_normalized": False,
         }
     }
     mgr._state = _deserialize(json.loads(json.dumps(raw)))
