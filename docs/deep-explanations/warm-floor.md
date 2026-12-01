@@ -156,6 +156,36 @@ Without it, the existing temperature-noise allowance is used. Status reports
 
 ## Predictive timing
 
+Timed adaptive maintenance also checks the complete proposed cycle using the
+same live MPC v2 plant. The rollout covers the remaining current phase, ON,
+OFF, and the next heating response; both command edges retain the native
+transport delay. Forecasting does not advance the observer or its learners.
+
+If the cycle would spend the comfort reserve, the planner first shortens OFF
+within the four-minute minimum, then searches for an adequate ON. It can also
+shorten an oversized impulse. The predicted peak must stay within the current
+temperature headroom or the comfort reserve, with BT's temperature-noise
+allowance. This is a planning check, not a replacement for device safety limits.
+There is no twelve-minute ON ceiling. Search iterations bound computational
+work; a failed trial never becomes a claimed adequate cycle.
+
+`cycle_min_temperature` includes the whole horizon, while
+`cycle_end_temperature` is the temperature at the end of the planned OFF.
+`cycle_peak_temperature` includes ON and the residual warming through OFF;
+the next response is included to catch a delayed trough, not to commit another
+full impulse. `cycle_feasible: false` explicitly reports a remaining modelled
+deficit or overshoot, including an initial dip that cannot be prevented within
+the mandatory minimum pause. No model-specific timing is claimed when the live
+model, known actuator feedback or outdoor reading is unavailable. The existing
+BT rate fallback remains in use for those installations; no duplicate model is
+created. Normal heating, real warming, custom mode and every upstream block
+retain their existing priority.
+
+The live dashboard must label the one-hour coast prediction **"при постоянно
+OFF"** (heating kept OFF throughout the hour), separately from the cycle
+forecast. The shared hourly EMA derivative is a historical trend, not either
+of these future temperatures.
+
 BT checkpoints its shared one-hour EMA and completed warm-up duration through
 the existing per-entry StateManager. An ordinary restart resumes both filters;
 the first live reading derives the slow slope again, without a new 30-minute

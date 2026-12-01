@@ -7,6 +7,7 @@ safety hull, device limits, write pacing and acknowledgement handling.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
+from functools import partial
 import math
 from typing import TYPE_CHECKING
 
@@ -18,12 +19,14 @@ from ..core.fsm.control_mode import ControlMode
 from ..core.snapshot import HvacMode, WorldSnapshot
 from ..core.warm_floor import (
     WarmFloorObservation,
+    WarmFloorPhase,
     WarmFloorState,
     WarmFloorThermalInput,
     advance_warm_floor,
     compute_warm_floor_profile,
     maintenance_warming,
 )
+from ..core.warm_floor_cycle import balance_warm_floor_cycle
 from ..core.warm_floor_policy import (
     MAX_OFF_SECONDS,
     FloorReport,
@@ -243,6 +246,7 @@ def apply_warm_floor(
             slow_slope = policy_decision.slow_slope
             if not normal:
                 response = None
+                live = None
                 if (
                     balance is not None
                     and balance["controller"] == "mpc_v2_calibration"
@@ -271,9 +275,45 @@ def apply_warm_floor(
                     reported_heating=feedback,
                     response=response,
                 )
+                if (
+                    generic
+                    and response is not None
+                    and live is not None
+                    and live.controller is not None
+                    and snapshot.outdoor_temperature is not None
+                ):
+                    # The same eligible controller that supplied the response
+                    # evaluates the complete commanded cycle. No second plant.
+                    elapsed = (
+                        max(
+                            0.0,
+                            snapshot.now_monotonic
+                            - trv.warm_floor_state.started_monotonic,
+                        )
+                        if trv.warm_floor_state.started_monotonic is not None
+                        else 0.0
+                    )
+                    prediction = balance_warm_floor_cycle(
+                        thermal,
+                        prediction,
+                        trv.warm_floor_state,
+                        snapshot.now_monotonic,
+                        partial(
+                            live.controller.thermal_cycle,
+                            room_temperature=room,
+                            outdoor_temperature=snapshot.outdoor_temperature,
+                            starting_on=trv.warm_floor_state.phase is WarmFloorPhase.ON,
+                            elapsed_seconds=elapsed,
+                            response_seconds=7200.0,
+                            already_heating=feedback is True,
+                            max_opening_fraction=trv.valve_max_opening / 100.0,
+                        ),
+                    )
                 profile = prediction.profile
                 if prediction.advanced_start:
                     policy_reason = "anticipating"
+                if prediction.cycle_adjusted:
+                    policy_reason = "cycle_balancing"
     decision = advance_warm_floor(
         WarmFloorObservation(
             snapshot.now_monotonic,

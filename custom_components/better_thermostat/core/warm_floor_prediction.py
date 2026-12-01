@@ -5,7 +5,6 @@ import math
 
 from .warm_floor import (
     MIN_PHASE_SECONDS,
-    TEMPERATURE_NOISE,
     ThermalResponse,
     WarmFloorPhase,
     WarmFloorProfile,
@@ -14,6 +13,7 @@ from .warm_floor import (
     maintenance_cooling,
     maintenance_rising,
     maintenance_trend,
+    reporting_uncertainty,
 )
 from .warm_floor_policy import TREND_THRESHOLD
 
@@ -34,6 +34,12 @@ class WarmFloorPrediction:
     response_source: str = "bt_heating_power_allowance"
     forecast_source: str = "bt_temperature_ema_1h"
     heating_response_limited: bool = False
+    cycle_min_temperature: float | None = None
+    cycle_end_temperature: float | None = None
+    cycle_peak_temperature: float | None = None
+    cycle_feasible: bool | None = None
+    cycle_adjusted: bool = False
+    cycle_source: str | None = None
 
 
 def predict_warm_floor(
@@ -136,12 +142,7 @@ def predict_warm_floor(
     duration = max(
         MIN_PHASE_SECONDS, anchor + max(0.0, minutes - reserve_minutes - lead) * 60.0
     )
-    threshold = inputs.report_threshold_kelvin
-    uncertainty = (
-        threshold
-        if threshold is not None and math.isfinite(threshold) and 0 < threshold <= 1.0
-        else TEMPERATURE_NOISE
-    )
+    uncertainty = reporting_uncertainty(inputs)
     # A timer does not spend a measured multi-degree surplus. Reuse BT's
     # sensor report band to allow for an unseen drop in coarse sensors.
     near_target = (
@@ -175,12 +176,7 @@ def _predict_response(
     """
     profile = result.profile
     step = response.step_seconds / 60.0
-    threshold = inputs.report_threshold_kelvin
-    uncertainty = (
-        threshold
-        if threshold is not None and math.isfinite(threshold) and 0 < threshold <= 1
-        else TEMPERATURE_NOISE
-    )
+    uncertainty = reporting_uncertainty(inputs)
     reserve = inputs.target_temperature + profile.reserve_kelvin + uncertainty
     minimum_index = min(range(len(response.heating)), key=response.heating.__getitem__)
     limited = minimum_index == len(response.heating) - 1

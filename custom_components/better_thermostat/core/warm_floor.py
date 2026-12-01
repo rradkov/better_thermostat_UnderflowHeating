@@ -17,6 +17,16 @@ TEMPERATURE_NOISE = 0.05
 
 
 @dataclass(frozen=True)
+class ThermalCycle:
+    """Native BT forecast of a commanded cycle and the next heating response."""
+
+    minimum: float
+    maximum: float
+    minimum_after_on: float
+    end_temperature: float
+
+
+@dataclass(frozen=True)
 class ThermalResponse:
     """Read-only BT plant rollouts, including the current emitter's stored heat.
 
@@ -60,6 +70,16 @@ class WarmFloorProfile:
     structural_scale: float
     intensity: float
     reserve_kelvin: float = 0.0
+
+
+def reporting_uncertainty(inputs: WarmFloorThermalInput) -> float:
+    """Reuse BT's native reporting band, or its existing noise allowance."""
+    threshold = inputs.report_threshold_kelvin
+    return (
+        threshold
+        if threshold is not None and math.isfinite(threshold) and 0 < threshold <= 1
+        else TEMPERATURE_NOISE
+    )
 
 
 def _clamp(value: float, lower: float, upper: float) -> float:

@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from ....core.warm_floor import ThermalResponse
+from ....core.warm_floor import ThermalCycle, ThermalResponse
 from ...stored_values import stored_float
 from ..mpc_v2_internals.dob import DisturbanceObserver
 from ..mpc_v2_internals.governor import ScalarReferenceGovernor
@@ -499,6 +499,101 @@ class MpcV2Controller:
             coast_samples.append(float(coast[0]))
             heat_samples.append(float(heating[0]))
         return ThermalResponse(tuple(coast_samples), tuple(heat_samples))
+
+    def thermal_cycle(
+        self,
+        on_seconds: float,
+        off_seconds: float,
+        *,
+        room_temperature: float,
+        outdoor_temperature: float,
+        starting_on: bool,
+        elapsed_seconds: float,
+        response_seconds: float,
+        already_heating: bool,
+        max_opening_fraction: float = 1.0,
+    ) -> ThermalCycle:
+        """Roll a complete timed cycle through the same live RC2 plant.
+
+        The shell calls this only after a valid thermal_response. Both command
+        edges traverse the plant's transport delay. Include the next heating
+        response so stored heat cannot hide a trough just beyond OFF. No
+        observer, identifier, optimiser or history is advanced by this query.
+        """
+        state = np.asarray(self.kalman.x_hat, dtype=float).copy()
+        state += room_temperature - float(state[0])
+        wait = 0.0 if starting_on else max(0.0, off_seconds - elapsed_seconds)
+        on = max(0.0, on_seconds - elapsed_seconds) if starting_on else on_seconds
+        end_on = wait + on
+        end_off = end_on + off_seconds
+        horizon = end_off + response_seconds
+        delay = self.plant_fine.params.valve_command_delay_s
+        events = [(0.0, max_opening_fraction if already_heating else 0.0)]
+        # The current phase command was issued elapsed_seconds ago. Do not
+        # restart its transport delay on every replan; future edges still
+        # traverse the full delay.
+        events.append(
+            (
+                max(0.0, delay - elapsed_seconds),
+                max_opening_fraction if starting_on else 0.0,
+            )
+        )
+        if not starting_on:
+            events.append((wait + delay, max_opening_fraction))
+        for at, opening in ((end_on, 0.0), (end_off, max_opening_fraction)):
+            events.append((at + delay, opening))
+        # Preserve event order at equal timestamps (a zero remaining ON is
+        # immediately followed by OFF). Also sample the exact phase boundaries.
+        events.sort(key=lambda event: event[0])
+        points = sorted(
+            {
+                0.0,
+                end_on,
+                end_off,
+                horizon,
+                *(at for at, _ in events if at <= horizon),
+                *(
+                    min(horizon, float(at))
+                    for at in range(60, math.ceil(horizon) + 60, 60)
+                ),
+            }
+        )
+        minimum = maximum = room_temperature
+        after_on = math.inf
+        ending = room_temperature
+        coasting = None
+        for start, end in zip(points, points[1:], strict=False):
+            opening = next(u for at, u in reversed(events) if at <= start)
+            if start == end_off:
+                coasting = state.copy()
+            state = self.plant_fine.propagate(
+                state,
+                opening,
+                outdoor_temperature,
+                end - start,
+                self.dob.D_hat_K_per_min,
+            )
+            room = float(state[0])
+            minimum = min(minimum, room)
+            if end <= end_off:
+                maximum = max(maximum, room)
+            if coasting is not None:
+                # The next ON is a conditional lookahead, not heat committed
+                # now. Check residual overshoot on a separate OFF continuation,
+                # still replaying the current cycle's delayed closing edge.
+                coasting = self.plant_fine.propagate(
+                    coasting,
+                    opening if start < end_on + delay else 0.0,
+                    outdoor_temperature,
+                    end - start,
+                    self.dob.D_hat_K_per_min,
+                )
+                maximum = max(maximum, float(coasting[0]))
+            if end >= end_on:
+                after_on = min(after_on, room)
+            if end == end_off:
+                ending = room
+        return ThermalCycle(minimum, maximum, after_on, ending)
 
     @property
     def paused(self) -> bool:
