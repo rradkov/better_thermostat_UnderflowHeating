@@ -113,8 +113,8 @@ def test_native_cycle_matches_independent_delayed_command_replay(delay, starting
 
 def test_high_surplus_does_not_require_a_balanced_duty_while_headroom_is_available():
     result, _ = plan(model(room=26, emitter=26), room=26)
-    assert result.emitter_waiting_for_headroom
-    assert not result.maintenance_needed
+    assert result.cycle_feasible
+    assert not result.cycle_adjusted
 
 
 def test_inadequate_capacity_is_reported_without_selecting_an_oversized_failed_trial():

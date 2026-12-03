@@ -18,7 +18,6 @@ from ..core.desired import TrvDesired
 from ..core.fsm.control_mode import ControlMode
 from ..core.snapshot import HvacMode, WorldSnapshot
 from ..core.warm_floor import (
-    COMFORT_HEADROOM_KELVIN,
     WarmFloorObservation,
     WarmFloorPhase,
     WarmFloorState,
@@ -192,9 +191,6 @@ def apply_warm_floor(
     )
     ceiling = min(snapshot.heat_target_temperature + 5.0, trv.max_temp)
     blocked = blocked or room >= ceiling
-    # Comfort and device safety are separate bounds. A coarse sensor's
-    # reporting uncertainty must never enlarge the permitted comfort band.
-    comfort_limited = room >= snapshot.heat_target_temperature + COMFORT_HEADROOM_KELVIN
     policy = settings["warm_floor_level"]
     policy_reason = "fixed"
     slow_slope = thermal.slow_slope_kelvin_per_min
@@ -206,7 +202,6 @@ def apply_warm_floor(
             )
         if (
             blocked
-            or comfort_limited
             or hold
             or host.kernel_state.control_mode.mode != ControlMode.OPTIMAL
         ):
@@ -304,6 +299,8 @@ def apply_warm_floor(
                         maintain_emitter=live.observed_heat_fraction is not None,
                         response=response,
                         deferred_forecast=cycle_forecast,
+                        room_ceiling=trv.warm_floor_policy_state.emitter_ceiling,
+                        safety_ceiling=ceiling,
                         continuous_forecast=partial(
                             cycle_forecast,
                             elapsed + 7200.0
@@ -312,6 +309,10 @@ def apply_warm_floor(
                             0.0,
                             max(0.0, 240.0 - elapsed),
                         ),
+                    )
+                    trv.warm_floor_policy_state = replace(
+                        trv.warm_floor_policy_state,
+                        emitter_ceiling=prediction.room_maintenance_ceiling,
                     )
                 profile = prediction.profile
                 if prediction.advanced_start:
@@ -341,7 +342,7 @@ def apply_warm_floor(
             and trv.warm_floor_state.started_monotonic is not None
             and trv.warm_floor_state.phase is WarmFloorPhase.OFF
             else profile.off_seconds,
-            blocked or (comfort_limited and not normal and not hold),
+            blocked,
             hold,
             normal,
             feedback,
@@ -401,10 +402,6 @@ def apply_warm_floor(
                 snapshot.heat_target_temperature,
             )
         return temperature, calibration_offset
-    if comfort_limited:
-        trv.warm_floor_status["reason"] = "temperature_ceiling"
-        if not generic:
-            return temperature, calibration_offset
     sustaining = (
         snapshot.heat_target_temperature
         - settings["warm_floor_max_backoff"] * profile.structural_scale

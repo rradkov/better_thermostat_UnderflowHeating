@@ -4,7 +4,6 @@ from collections.abc import Callable
 from dataclasses import replace
 
 from .warm_floor import (
-    COMFORT_HEADROOM_KELVIN,
     MIN_PHASE_SECONDS,
     TEMPERATURE_NOISE,
     TREND_THRESHOLD,
@@ -19,6 +18,8 @@ from .warm_floor import (
 )
 from .warm_floor_prediction import WarmFloorPrediction
 
+BASE_FORECAST_HEADROOM_KELVIN = 0.6
+
 
 def balance_warm_floor_cycle(
     inputs: WarmFloorThermalInput,
@@ -31,6 +32,8 @@ def balance_warm_floor_cycle(
     response: ThermalResponse | None = None,
     deferred_forecast: Callable[[float, float, float], ThermalCycle] | None = None,
     continuous_forecast: Callable[[], ThermalCycle] | None = None,
+    room_ceiling: float | None = None,
+    safety_ceiling: float = float("inf"),
 ) -> WarmFloorPrediction:
     """Recover the reserve across ON, OFF and the next heating response.
 
@@ -56,15 +59,15 @@ def balance_warm_floor_cycle(
     if near_cooling:
         floor = max(floor, inputs.room_temperature)
     emitter_reserve = profile.reserve_kelvin if maintain_emitter else None
-    ceiling = inputs.target_temperature + COMFORT_HEADROOM_KELVIN
-    if inputs.room_temperature > ceiling:
-        return replace(
-            prediction,
-            maintenance_needed=False,
-            next_start_seconds=None,
-            emitter_waiting_for_headroom=True,
-            room_maintenance_ceiling=ceiling,
-        )
+    # Bound additional warming from a maintenance episode. The measured
+    # surplus itself must not veto an otherwise safe floor pulse.
+    ceiling = max(
+        inputs.target_temperature + BASE_FORECAST_HEADROOM_KELVIN,
+        max(inputs.room_temperature, floor) + reporting_uncertainty(inputs),
+    )
+    if room_ceiling is not None:
+        ceiling = min(ceiling, room_ceiling) if near_cooling else room_ceiling
+    ceiling = min(ceiling, safety_ceiling)
     on, off = profile.on_seconds, profile.off_seconds
     elapsed = (
         max(0.0, now - phase.started_monotonic)

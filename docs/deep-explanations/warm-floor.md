@@ -170,8 +170,11 @@ headroom. If that pulse would overheat, the same native plant searches for a
 safe later start. The next-start delay is separate from the next cycle's OFF
 duration, so an already long OFF phase cannot keep moving the start merely
 because its original timer has expired. The current start deadline is used
-for both planning and execution. Warm Floor keeps its forecast and measured
-room limit at the target plus 0.6°C.
+for both planning and execution. Warm Floor can maintain the emitter above the room target. It checks the
+forecast for additional warming against the room temperature at the start
+of the maintenance episode, with BT reporting allowance. That bound does
+not rise with successive pulses and can tighten as the room cools near
+the target. Existing device and safety limits continue to apply.
 
 Near target, a real negative BT trend raises the cycle's room reserve to at
 least the current reading. ON/OFF must then replenish the lost heat rather
